@@ -270,6 +270,7 @@
     if (i) {
       var p = personOf(i); f.foot(btn('מחיקה', function () { if (confirm('למחוק את הזימון של ' + i.name + (i.date ? ' ב-' + dm(i.date) : '') + '?')) remove('Invite', i); }, 'del'));
       if (i.date >= S.today && i.status !== NO) f.foot(btn('הודעה', function () { if (leave()) messageForm(p || i, i); }));
+      if (canAsk(i)) f.foot(btn('בקשה ל' + S.desk.NAME, function () { if (leave()) requestForm(p || i, i); }));
       if (p) f.foot(btn('לכרטיס שלו', function () { if (leave()) personCard(p); }));
     }
     f.show();
@@ -317,7 +318,7 @@
     statuses(i.status).forEach(function (x) { s.appendChild(new Option(STAT[x] ? STAT[x][0] : x || 'בלי סטטוס', x)); }); s.value = i.status; s.setAttribute('aria-label', 'סטטוס, ' + dayName(i));
     s.dataset.k = 'card' + i.id; s.onchange = function () { setStatus([get('invites', i.id) || i], s.value); };
     [['נושא היום', t && t.text], ['מקצוע', i.subject], ['מזמן', i.by || 'לא נבחר'], ['סוג', i.type], ['הערות', i.notes], ['איך היה', i.how]].forEach(function (x) { if (x[1]) put(dl, put(node('div'), node('dt', x[0] + ':'), node('dd', x[1]))); });
-    return put(r, put(node('div', null, 'inv-top'), node('b', dayName(i)), s), dl, put(node('div', null, 'inv-acts'), btn('עריכת הזימון', function () { inviteForm(i); }, 'link'), i.date >= S.today && i.status !== NO && btn('הודעת WhatsApp', function () { messageForm(p, i); }, 'link')));
+    return put(r, put(node('div', null, 'inv-top'), node('b', dayName(i)), s), dl, put(node('div', null, 'inv-acts'), btn('עריכת הזימון', function () { inviteForm(i); }, 'link'), i.date >= S.today && i.status !== NO && btn('הודעת WhatsApp', function () { messageForm(p, i); }, 'link'), canAsk(i) && btn('בקשה ל' + S.desk.NAME, function () { requestForm(p, i); }, 'link')));
   }
   function again(id) { // הכרטיס הפתוח נבנה מחדש מהנתונים העדכניים
     var q = get('people', id), open = el('dlgBody').querySelector('details[open]'), y = el('dlg').scrollTop;
@@ -377,6 +378,39 @@
     var foot = node('div', null, 'foot'); if (d.length >= 9) foot.appendChild(go_); else D.insertBefore(node('p', 'אין מספר טלפון תקין, אז אפשר רק להעתיק את ההודעה.', 'hint'), box);
     put(foot, btn('העתקה', function () { navigator.clipboard.writeText(text.value).then(function () { say('ההודעה הועתקה'); }, function () { say('לא הצלחנו להעתיק. אפשר לסמן את הטקסט ולהעתיק', true); }); }), btn('ביטול', function () { shut(); }));
     D.appendChild(foot); preset(); write(); showDlg();
+  }
+
+  // ---------- בקשה למי שמטפל בזימונים מול המערכות ----------
+  // האיש ממלא את הפרטים האישיים ב-WhatsApp. הם לא נשלחים לשרת ולא נשמרים באתר.
+  function canAsk(i) { return !!S.desk && i.date >= S.today && i.status !== NO; }
+  function waLink(phone, text) { var d = digits(phone); return d.length >= 9 ? 'https://wa.me/972' + d.replace(/^0/, '') + '?text=' + encodeURIComponent(text) : ''; }
+  /** "12/1/2027 עד 14/1/2027, 20/1/2027": ימים רצופים מתקצרים לטווח. */
+  function ranges(days) {
+    var full = function (d) { return dm(d) + '/' + d.slice(0, 4); }, G = [];
+    uniq(days.slice().sort()).forEach(function (d) { var g = G[G.length - 1]; if (g && shift(g[1], 1) === d) g[1] = d; else G.push([d, d]); });
+    return G.map(function (g) { return g[0] === g[1] ? full(g[0]) : full(g[0]) + ' עד ' + full(g[1]); }).join(', ');
+  }
+  function requestForm(p, only) {
+    var R = S.desk, all = (personOf(only) ? invitesOf(p) : [only]).filter(function (i) { return i.date >= S.today && i.status !== NO; }), typed = false, picks = {};
+    if (!all.some(function (i) { return i.id === only.id; })) all = [only].concat(all);
+    var D = sheet('בקשה ל' + R.NAME + ': ' + p.name), box = node('div', null, 'f'), kind = node('select'), days = node('div', null, 'w'), text = node('textarea'), him = node('a', 'למילוי אצל ' + p.name.split(' ')[0]), her = node('a', 'שליחה ל' + R.NAME), foot = node('div', null, 'foot');
+    [['RESERVE', 'איש מילואים'], ['UNIT', 'איש חוץ מהיחידות'], ['ENTRY', 'אישור כניסה']].forEach(function (x) { kind.appendChild(new Option(x[1], x[0])); });
+    kind.value = only.type === 'סדיר' ? 'UNIT' : 'RESERVE';
+    var write = function () {
+      var l = all.filter(function (i) { return picks[i.id].checked; }), v = { 'שם': p.name, 'טלפון': has(p.phone) || has(only.phone), 'מקצוע': uniq(l.map(function (i) { return i.subject; })).join(', '), 'תאריכים': ranges(l.map(function (i) { return i.date; })) };
+      if (!typed) text.value = R[kind.value].replace(/\{(שם|טלפון|מקצוע|תאריכים)\}/g, function (m, k) { return v[k]; });
+      him.href = waLink(p.phone || only.phone, 'היי ' + p.name.split(' ')[0] + ', כדי לסדר את ההגעה לקורס צריך למלא את הפרטים כאן ולהחזיר לי. תודה!\n\n' + text.value) || '#'; her.href = waLink(R.PHONE, text.value) || '#';
+      him.hidden = him.getAttribute('href') === '#' || kind.value === 'UNIT'; her.hidden = her.getAttribute('href') === '#'; her.className = him.hidden ? 'main' : 'plain'; him.className = 'main';
+      how.textContent = kind.value === 'UNIT' ? 'את הבקשה הזאת ממלאים כאן, ושולחים ל' + R.NAME + '.' : (him.hidden ? 'אין מספר טלפון תקין, אז אפשר רק להעתיק ולשלוח לו למילוי. ' : 'קודם שולחים לו למילוי. ') + 'כשהוא מחזיר, מעבירים את ההודעה שלו ל' + R.NAME + '. הפרטים האישיים לא נשמרים באתר.';
+    }, how = node('p', '', 'hint');
+    put(days, node('div', 'על אילו ימים?', 'lab'));
+    all.forEach(function (i) { var c = picks[i.id] = node('input'); c.type = 'checkbox'; c.checked = i.id === only.id || (open_(i) && open_(only)); c.onchange = write; days.appendChild(put(node('label', null, 'check'), c, node('span', dayName(i)), tagOf(i))); });
+    text.rows = 11; text.oninput = function () { typed = changed = true; write(); };
+    kind.onchange = function () { if (typed && !confirm('להחליף תבנית? מה שכתבת כאן יימחק.')) { kind.value = kind.dataset.was; return; } kind.dataset.was = kind.value; typed = changed = false; write(); }; kind.dataset.was = kind.value;
+    [him, her].forEach(function (a) { a.target = '_blank'; a.rel = 'noopener noreferrer'; a.onclick = function () { changed = false; }; });
+    put(box, put(node('label', 'סוג הבקשה', 'w'), kind), days, put(node('label', 'הבקשה (אפשר לערוך)', 'w'), text)); put(D, how, box);
+    put(foot, him, her, btn('העתקה', function () { navigator.clipboard.writeText(text.value).then(function () { changed = false; say('הבקשה הועתקה'); }, function () { say('לא הצלחנו להעתיק. אפשר לסמן את הטקסט ולהעתיק', true); }); }), btn('סגירה', function () { if (leave()) shut(); }));
+    D.appendChild(foot); write(); showDlg();
   }
 
   // ---------- איך היה ----------

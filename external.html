@@ -72,8 +72,8 @@
   #sync button { min-height:36px; padding:4px 12px; margin:6px 0 0 6px; } .failed + .failed { border-top:1px solid var(--line); margin-top:8px; padding-top:8px; }
   #stamp { margin:-6px 0 10px; font-size:14px; color:var(--soft); min-height:21px; } #stamp.fail, #stamp.offline { color:var(--bad); font-weight:600; }
   .pend b:first-of-type::after { content:' · שומר...'; font-weight:400; font-size:14px; color:var(--soft); display:inline; }
-  .how { background:var(--panel); border-radius:8px; padding:8px 12px; margin:12px 0; } .how button { margin-inline-start:6px; } .inv-acts { display:flex; gap:20px; } .inv .chips { margin:4px 0 8px; } .inv > textarea { margin-bottom:8px; } .lab { font-weight:600; font-size:15px; margin-bottom:4px; } .f .check { font-weight:400; font-size:16px; padding:5px 0; display:flex; } .f .check > * { margin:0; } .contact button { font-weight:600; color:var(--main); }
-  .foot a.main { background:var(--main); color:#fff; border-radius:8px; padding:9px 14px; text-decoration:none; font-weight:600; }
+  .how { background:var(--panel); border-radius:8px; padding:8px 12px; margin:12px 0; } .how button { margin-inline-start:6px; } .inv-acts { display:flex; gap:4px 20px; flex-wrap:wrap; } .inv .chips { margin:4px 0 8px; } .inv > textarea { margin-bottom:8px; } .lab { font-weight:600; font-size:15px; margin-bottom:4px; } .f .check { font-weight:400; font-size:16px; padding:5px 0; display:flex; } .f .check > * { margin:0; } .contact button { font-weight:600; color:var(--main); }
+  .foot a.plain { border:1px solid var(--line); color:var(--ink); border-radius:8px; padding:9px 14px; text-decoration:none; } .foot a.main { background:var(--main); color:#fff; border-radius:8px; padding:9px 14px; text-decoration:none; font-weight:600; }
   [hidden] { display:none !important; }
   @media (max-width:760px) {
     .days, .days.six, .days.seven { grid-template-columns:1fr; } .add { width:auto; padding:4px 14px; } .filters { grid-template-columns:1fr 1fr; } .filters .w { grid-column:1 / -1; } .an { grid-template-columns:1fr; } .tiles { grid-template-columns:repeat(3,1fr); gap:6px; } .tile { padding:8px 10px; } .tile b { font-size:22px; }
@@ -142,10 +142,10 @@
 <dialog id="dlg"><div class="dlg" id="dlgBody"></div></dialog>
 <div id="msg" role="status" popover="manual"></div>
 <div id="sync" role="status" popover="manual"></div>
-<script src="config.js?v=22"></script>
-<script src="auth.js?v=22"></script>
-<script src="sync.js?v=22"></script>
-<script src="external.js?v=22"></script>
+<script src="config.js?v=23"></script>
+<script src="auth.js?v=23"></script>
+<script src="sync.js?v=23"></script>
+<script src="external.js?v=23"></script>
 <script src="https://accounts.google.com/gsi/client" async></script>
 </body>
 </html>

@@ -74,16 +74,17 @@
     F = {}; Array.prototype.forEach.call(document.querySelectorAll('[data-group]'), function (box) {
       box.textContent = '';
       S.fields.filter(function (f) { return f.group === box.dataset.group; }).forEach(function (f) {
-        var l = node('label', null, 'fld' + (f.kind === 'sheet' || f.kind === 'text' ? ' wide' : '')), t = node('span', f.label), i; if (f.hint) t.appendChild(node('small', f.hint));
+        var l = node('label', null, 'fld' + (f.kind === 'sheet' || f.kind === 'text' || f.kind === 'long' ? ' wide' : '')), t = node('span', f.label), i; if (f.hint) t.appendChild(node('small', f.hint));
         if (f.kind === 'bool') { i = node('input'); i.type = 'checkbox'; i.checked = f.value; }
         else if (f.kind === 'hour' || f.kind === 'day') { i = node('select'); if (f.kind === 'day') DAYS.forEach(function (d) { i.appendChild(new Option(d[1], d[0])); }); else for (var h = 0; h < 24; h++) i.appendChild(new Option(h + ':00', h)); i.value = f.value; }
-        else { i = node('input'); i.type = 'text'; i.value = f.value == null ? '' : f.value; if (f.kind === 'count' || f.kind === 'rating') i.inputMode = 'numeric'; if (f.kind === 'sheet') i.dir = 'ltr'; }
+        else if (f.kind === 'long') { i = node('textarea'); i.value = f.value; i.rows = f.value.split('\n').length + 1; i.maxLength = 1200; }
+        else { i = node('input'); i.type = 'text'; i.value = f.value == null ? '' : f.value; if (f.kind === 'count' || f.kind === 'rating') i.inputMode = 'numeric'; if (f.kind === 'sheet' || f.kind === 'phone') i.dir = 'ltr'; }
         i.onchange = i.oninput = function () { dirty.config = true; }; F[f.key] = [f, i]; l.appendChild(t); l.appendChild(i); box.appendChild(l);
       });
     });
   }
   el('saveConfig').onclick = function () {
-    var v = {}; Object.keys(F).forEach(function (k) { var f = F[k][0], i = F[k][1], x = f.kind === 'bool' ? i.checked : f.kind === 'hour' ? Number(i.value) : i.value.trim(); if (String(x) !== String(f.value == null ? '' : f.value)) v[k] = x; });
+    var v = {}; Object.keys(F).forEach(function (k) { var f = F[k][0], i = F[k][1], x = f.kind === 'bool' ? i.checked : f.kind === 'hour' ? Number(i.value) : i.value.trim(); if (String(x) !== String(f.value == null ? '' : f.value).trim()) v[k] = x; });
     if (!Object.keys(v).length) { dirty.config = false; say('אין מה לשמור, שום דבר לא השתנה'); return; }
     run(this, 'config', 'saveConfig', [v], function () { say('ההגדרות נשמרו ופועלות מעכשיו'); });
   };
