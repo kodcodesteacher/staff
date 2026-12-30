@@ -33,7 +33,7 @@
       back();
       if (fn === 'saveDay') dirty = false; if (fn === 'saveForm') formDirty = false;
       apply(s);
-      say(fn === 'saveForm' ? (S.current ? 'הטופס עודכן' : 'השאלות נשמרו') : fn === 'saveDay' ? (args[3] ? 'הטופס עודכן' : 'הלו"ז נשמר') : fn.indexOf('preview') === 0 ? 'הסיכום נשלח אליך במייל' : 'בוצע');
+      say(fn === 'saveForm' ? (S.current ? 'הטופס עודכן' : 'השאלות נשמרו') : fn === 'saveDay' ? (args[3] ? 'הטופס עודכן' + (S.current && S.current.why === 'wait' ? ', וייפתח לתשובות ב-' + S.openHour + ':00' : '') : 'הלו"ז נשמר') : fn === 'setFormOpen' ? (args[0] ? 'הטופס פתוח לתשובות' : 'הטופס סגור לתשובות') : fn.indexOf('preview') === 0 ? 'הסיכום נשלח אליך במייל' : 'בוצע');
     }, function (e) { back(); status(); formStatus(); fail(e); });
   }
 
@@ -66,10 +66,10 @@
       if (!x.complete && x.missing.length) p('עוד לא ענו: ' + x.missing.join(', '), 'miss');
     };
     if (!S.roster.length) head(S.owner ? 'כדי להתחיל, צריך למלא את רשימת החניכים בעמוד ההגדרות.' : 'מנהל צריך למלא את רשימת החניכים.');
-    else if (c && c.date === S.today) { head('הטופס פתוח: ' + label(c.date)); bar(c); shown = c.date; }
+    else if (c && c.date === S.today) { head(c.open !== false ? 'הטופס פתוח: ' + label(c.date) : c.why === 'wait' ? 'הטופס של היום מוכן, וייפתח לתשובות ב-' + S.openHour + ':00.' : c.why === 'done' ? 'כולם ענו, והטופס נסגר: ' + label(c.date) : 'הטופס סגור לתשובות: ' + label(c.date)); if (c.why !== 'done') bar(c); shown = c.date; }
     else {
       head(!today || !today.events.length ? 'אין עדיין לו"ז להיום.' : S.old && S.old.date === S.today ? 'היום החניכים עונים על הטופס הישן.' : S.autoPublish && S.hour < S.publishHour ? 'הלו"ז של היום שמור. הטופס יתעדכן לבד בסביבות ' + S.publishHour + ':00.' : 'הלו"ז של היום שמור, אבל עוד לא בטופס.');
-      if (c) { p('בטופס עדיין: ' + label(c.date) + ', ' + count(c) + '.', 'miss'); shown = c.date; }
+      if (c) { p('בטופס עדיין: ' + label(c.date) + ', ' + count(c) + (c.open === false ? ', סגור לתשובות' : '') + '.', 'miss'); shown = c.date; }
     }
     if (S.old) { p('מהטופס הישן: ' + label(S.old.date)); bar(S.old); if (!shown || S.old.date > shown) shown = S.old.date; }
     if (S.authUrl) {
@@ -87,13 +87,14 @@
       var bad = function () { say('לא הצלחנו להעתיק. אפשר להעתיק מ"פתיחת הטופס" למעלה', true); };
       if (navigator.clipboard) navigator.clipboard.writeText(S.links.form).then(function () { say('הקישור הועתק'); }, bad); else bad();
     }));
+    if (c && c.open !== undefined) acts.appendChild(btn(c.open ? 'סגירת הטופס' : 'פתיחת הטופס עכשיו', function () { run(this, 'setFormOpen', !c.open); }));
     acts.appendChild(S.oldError || S.authUrl ? btn('בדיקה חוזרת', function () { run(this, 'retryOldForms'); }) : btn('רענון', refresh));
     live.appendChild(acts);
   }
 
   function renderHow() {
     var ol = el('how'); ol.textContent = '';
-    ['מזינים את המופעים ואת השאלה היומית ושומרים.', S.autoPublish ? 'בסביבות ' + S.publishHour + ':00 הטופס מתעדכן לבד. אפשר גם לעדכן מיד.' : 'לוחצים על עדכון הטופס.', 'החניכים ממלאים תמיד באותו קישור.', 'התשובות מופיעות בלשונית דוחות.'].forEach(function (t) { ol.appendChild(node('li', t)); });
+    ['מזינים את המופעים ואת השאלה היומית ושומרים.', S.autoPublish ? 'בסביבות ' + S.publishHour + ':00 הטופס מתעדכן לבד. אפשר גם לעדכן מיד.' : 'לוחצים על עדכון הטופס.', 'החניכים ממלאים תמיד באותו קישור.' + (S.openHour != null ? ' אפשר לענות מ-' + S.openHour + ':00.' : '') + (S.closeWhenDone ? ' כשכולם ענו הטופס נסגר עד הטופס הבא.' : ''), 'התשובות מופיעות בלשונית דוחות.'].forEach(function (t) { ol.appendChild(node('li', t)); });
   }
 
   function renderWeek() {

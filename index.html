@@ -95,7 +95,7 @@
   .live .need { background:var(--warn); border-radius:8px; padding:8px 12px; margin-top:10px; } .live .need button { padding:0; margin-right:6px; } .day.noq .dot { background:#d9822b; }
   #dayQ { margin-top:6px; border-top:1px solid var(--line); }
   .filters { padding:14px 16px 8px; } .filters .chips { margin-bottom:8px; } input[type=search] { font:inherit; width:100%; border:1px solid var(--line); border-radius:8px; padding:9px 12px; background:#fff; }
-  .savebar.idle { position:static; } #rByLab { margin-top:12px; } #rMore .acts { margin:14px 0 8px; }
+  .savebar.idle { position:static; } .opts2 { display:flex; flex-wrap:wrap; gap:8px 28px; margin:2px 0 12px; } .opts2 > div { display:flex; flex-wrap:wrap; align-items:center; gap:6px; } .opts2 > div > span { font-weight:600; font-size:15px; margin-inline-end:2px; } .filters .opts2 .chips { margin:0; } .opts2 .chips button { min-width:40px; } #rPrint { margin:6px 0 4px; }
   .q { border:1px solid var(--line); border-radius:8px; padding:10px 12px; margin-bottom:10px; } .q p { margin:0; overflow-wrap:anywhere; } .q .meta { display:flex; justify-content:space-between; align-items:center; gap:10px; color:var(--soft); font-size:14px; }
   .q textarea, .fx textarea { height:auto; min-height:46px; resize:none; overflow:hidden; display:block; margin-top:4px; font-weight:400; } .q textarea.opts { height:110px; overflow:auto; resize:vertical; } .q label { margin-top:12px; } .q label:first-child { margin-top:0; } .q .check { margin-top:12px; } .q input[type=text] { font-weight:400; margin-top:4px; }
   #eventReset { margin:6px 0 0; display:block; }
@@ -196,15 +196,12 @@
       <button id="rNow" class="home noprint" hidden></button>
       <div class="card noprint filters">
         <div id="rRange"></div>
+        <div class="opts2" id="rView"></div>
         <div>
           <details class="plain" id="rWho"><summary id="rWhoSum"></summary><div class="chips tight" id="rNames"></div></details>
           <input type="search" id="rFind" placeholder="חיפוש מילה בתשובות" aria-label="חיפוש מילה בתשובות">
         </div>
-        <details class="plain" id="rMore"><summary id="rMoreSum">עוד אפשרויות</summary>
-          <label class="check"><input type="checkbox" id="rLow"> רק דירוגים נמוכים</label>
-          <label id="rByLab">סידור<select id="rBy"><option value="day">לפי יום</option><option value="name">לפי חניך</option></select></label>
-          <div class="acts"><button id="rPrint">הדפסה או שמירה כ-PDF</button></div>
-        </details>
+        <button class="link" id="rPrint">הדפסה או שמירה כ-PDF</button>
       </div>
       <div class="sum" id="rSum"></div>
       <div id="rBody"></div>
@@ -247,10 +244,10 @@
   </div>
 </div>
 <div id="msg" role="status"></div>
-<script src="config.js?v=23"></script>
-<script src="auth.js?v=23"></script>
-<script src="reports.js?v=23"></script>
-<script src="app.js?v=23"></script>
+<script src="config.js?v=24"></script>
+<script src="auth.js?v=24"></script>
+<script src="reports.js?v=24"></script>
+<script src="app.js?v=24"></script>
 <script src="https://accounts.google.com/gsi/client" async></script>
 </body>
 </html>
