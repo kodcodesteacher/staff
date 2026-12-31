@@ -41,16 +41,17 @@
   function apply(s, from) {
     var first = !S;
     if (S && s.today !== S.today && sel === S.today && !dirty && !editing) sel = s.today; // הדף נשאר פתוח מאתמול
-    S = s; loadedAt = Date.now(); if (first) recall(); merge(s.drafts, from || 0); render(dirty ? typed : editing);
+    S = s; keepState(); loadedAt = Date.now(); if (first) recall(); merge(s.drafts, from || 0); render(dirty ? typed : editing);
   }
   function refresh(quiet) {
     var from = Date.now(), silent = quiet === true;
     (silent ? auth.quiet : call)('getState', [], function (s) {
       if (silent && (busy || !same(s))) { if (!busy) keepFocus(function () { apply(s, from); }); return; }
-      if (silent) { S = s; return; }
+      if (silent) { S = s; keepState(); return; }
       apply(s, from); say('עודכן');
     }, silent ? function () {} : fail);
   }
+  function keepState() { if (S.ready) auth.cache.set('state', Object.assign({}, S, { drafts: undefined })); }
   /** האם יש במצב החדש משהו שמוצג בדף והשתנה. */
   function same(s) { var cut = function (x) { return JSON.stringify(Object.assign({}, x, { rev: 0, hour: 0 })); }; return cut(s) === cut(S) && s.hour === S.hour; }
 
@@ -81,6 +82,15 @@
     });
   }
   function sign(x) { var s = JSON.stringify(x), h = 5381; for (var i = 0; i < s.length; i++) h = (h * 33 ^ s.charCodeAt(i)) >>> 0; return h.toString(36) + s.length; }
+  // ---------- החניכים שלי ----------
+  // כל איש צוות בוחר לעצמו, וזה נשמר רק בדפדפן הזה ולא בשרת. נשמר סימן של כל שם ולא השם עצמו
+  var MKEY = 'staff-my-trainees';
+  function mineAll() { try { return JSON.parse(localStorage.getItem(MKEY) || '{}') || {}; } catch (e) { return {}; } }
+  var mine = {
+    get: function () { var h = (mineAll()[sign(S.me || '')] || {}).h || []; return S.roster.filter(function (n) { return h.indexOf(sign(n)) >= 0; }); },
+    on: function () { return !!(mineAll()[sign(S.me || '')] || {}).on; },
+    save: function (names, on) { var all = mineAll(); all[sign(S.me || '')] = { h: names.map(sign), on: on }; try { localStorage.setItem(MKEY, JSON.stringify(all)); return true; } catch (e) { return false; } },
+  };
   function daySign() { var d = saved(); return sign([d.events, d.question, !!d.noQuestion, d.extras || []]); }
   function formSign() { return sign([S.form.events, S.form.extras, S.form.fixed]); }
   function clock(t) { var d = new Date(t), today = new Date().toDateString() === d.toDateString(); return (today ? 'היום' : d.getDate() + '/' + (d.getMonth() + 1)) + ' בשעה ' + d.getHours() + ':' + ('0' + d.getMinutes()).slice(-2); }
@@ -110,6 +120,8 @@
     var bar = function (x) {
       var m = node('div', null, 'meter'), i = node('i'); i.style.width = Math.min(100, x.total ? x.answered.length / x.total * 100 : 0) + '%'; m.appendChild(i); live.appendChild(m);
       if (!x.complete && x.missing.length) p('עוד לא ענו: ' + x.missing.join(', '), 'miss');
+      var my = mine.get(), wait = my.filter(function (n) { return x.missing.indexOf(n) >= 0; });
+      if (my.length && !x.complete) p(wait.length ? 'מהחניכים שלי: ' + wait.join(', ') : 'כל החניכים שלי ענו', 'miss');
     };
     var twice = function (x) { if (x.repeats && x.repeats.length) p('נשלח יותר מפעם אחת: ' + x.repeats.map(function (r) { return r[0] + ' (' + r[1] + ' פעמים)'; }).join(', ') + '. מוצגת התשובה האחרונה.', 'miss'); };
     var report = function (d, cls) { return btn('לדוח המלא', function () { reports.open(d, d, []); }, cls); };
@@ -404,7 +416,7 @@
     var n = Number(value);
     return node('span', value || '-', 'rate' + (n > 0 ? (n <= S.lowRating ? ' low' : n < S.maxRating - 1 ? ' mid' : '') : ' none'));
   }
-  var reports = Reports({ el: el, node: node, btn: btn, label: label, shift: shift, parse: parse, call: call, quiet: auth.quiet, fail: fail, say: say, rate: rate, go: go2, keepFocus: keepFocus, refresh: function () { refresh(true); }, names: NAMES, state: function () { return S; } });
+  var reports = Reports({ el: el, node: node, btn: btn, label: label, shift: shift, parse: parse, mine: mine, cache: auth.cache, call: call, quiet: auth.quiet, fail: fail, say: say, rate: rate, go: go2, keepFocus: keepFocus, refresh: function () { refresh(true); }, names: NAMES, state: function () { return S; } });
 
   el('question').oninput = touch; el('noQuestion').onchange = touch;
   el('dayEdit').onclick = function () { edit(); }; el('toForm').onclick = function () { go2('Form'); }; el('fromForm').onclick = function () { go2('Plan'); };
@@ -424,6 +436,11 @@
       reports.check(x.rev);
     });
   });
-  function start() { el('loading').hidden = false; var from = Date.now(); call('getState', [], function (s) { apply(s, from); }); }
+  /** יש מצב שמור מביקור קודם? מציגים אותו מיד, ובמקביל מביאים את החדש. */
+  function start() {
+    var c = auth.cache.get('state'), from = Date.now(), get = function () { call('getState', [], function (s) { auth.checking(0); keepFocus(function () { apply(s, from); }); reports.check(s.rev); }, function (e) { if (S) auth.checking(c.t, function () { auth.checking(c.t); get(); }); else fail(e); }); };
+    if (c && c.v.ready) { c.v.today = auth.today(); c.v.hour = auth.hour(); apply(c.v); auth.checking(c.t); } else el('loading').hidden = false;
+    get();
+  }
   start();
 })();

@@ -9,6 +9,8 @@
 <title>משוב יומי | סגל קודקוד</title>
 <style>
   .draftnote { background:#fdf6e3; border-radius:8px; padding:10px 12px; margin:0 0 12px; font-size:15px; } .day.draft .dot { background:none; border:2px solid currentColor; width:8px; height:8px; box-sizing:border-box; }
+  #rNames .done { flex:0 0 100%; width:100%; margin-top:6px; background:var(--main); border-color:var(--main); color:#fff; font-weight:600; border-radius:8px; min-height:44px; }
+  #rMine[aria-pressed=true] { background:var(--main); border-color:var(--main); color:#fff; font-weight:600; } #checking { margin:0 0 10px; font-size:14px; color:var(--soft); }
   .ends { display:flex; gap:16px; flex:none; }
   .live .big { font-size:17px; font-weight:600; } .live .acts button.main { font-size:16px; padding:8px 16px; } .live .acts .link { padding:6px 4px; } .live .acts { align-items:center; gap:8px 16px; }
   .livehead { display:flex; justify-content:space-between; gap:12px; align-items:flex-start; }
@@ -130,7 +132,7 @@
   .dcard .ans p { margin:0; } .lbl { color:var(--main); font-weight:600; }
   .group > :last-child, .dcard > .ans:last-child { border-bottom:0; margin-bottom:0; padding-bottom:0; }
   @page { margin:14mm; }
-  @media (max-width:480px) { .fbar.first .date { flex:1 0 100%; } .fbar.first .date .drop { flex:1; } .fbar.first .drop.half { flex:1 1 0; min-width:0; } .spacer { display:none; } .fbar .seg button { padding:9px 8px; font-size:15px; } .fbar:not(.first) { flex-wrap:nowrap; gap:6px; } .fbar #rLow { flex:1; min-width:0; padding:6px 4px; } .fbar.solo { flex-wrap:nowrap; } .fbar.first.solo .date { flex:1; } .fbar .roomy { display:none; } } @media (min-width:481px) { .tight-end { display:none !important; } }
+  @media (max-width:480px) { .fbar.first .date { flex:1 0 100%; } .fbar.first .date .drop { flex:1; } .fbar.first { gap:6px; } .fbar.first .half { flex:1 1 auto; min-width:0; padding:8px 7px; font-size:15px; } .drop.half::after { margin-inline-start:3px; } .spacer { display:none; } .fbar .seg button { padding:9px 8px; font-size:15px; } .fbar:not(.first) { flex-wrap:nowrap; gap:6px; } .fbar #rLow { flex:1; min-width:0; padding:6px 4px; } .fbar.solo { flex-wrap:nowrap; } .fbar.first.solo .date { flex:1; } .fbar .roomy { display:none; } } @media (min-width:481px) { .tight-end { display:none !important; } }
   @media print {
     .printonly { display:block; margin-bottom:8px; }
     * { -webkit-print-color-adjust:exact; print-color-adjust:exact; }
@@ -173,6 +175,7 @@
       <button role="tab" id="tabTrends" aria-controls="viewTrends" aria-selected="false">מגמות</button>
     </div>
 
+    <p id="checking" class="noprint" role="status" hidden></p>
     <div id="dataBar" class="noprint" hidden><span id="dataTime" role="status"></span><button id="dataRefresh">ניסיון נוסף</button></div>
 
     <div id="viewPlan" role="tabpanel" aria-labelledby="tabPlan">
@@ -210,6 +213,7 @@
       <div class="fbar first noprint">
         <div class="date"><button id="rPrev" class="arrow" aria-label="היום הקודם">‹</button><button id="rDate" class="drop" aria-expanded="false" aria-controls="panDate"></button><button id="rNext" class="arrow" aria-label="היום הבא">›</button></div>
         <button id="rWho" class="drop half" aria-expanded="false" aria-controls="panWho"></button>
+        <button id="rMine" class="half" aria-pressed="false">החניכים שלי</button>
         <button id="rEv" class="drop half" aria-expanded="false" aria-controls="panEv"></button>
       </div>
       <div class="noprint">
@@ -264,10 +268,10 @@
   </div>
 </div>
 <div id="msg" role="status"></div>
-<script src="config.js?v=25"></script>
-<script src="auth.js?v=25"></script>
-<script src="reports.js?v=25"></script>
-<script src="app.js?v=25"></script>
+<script src="config.js?v=26"></script>
+<script src="auth.js?v=26"></script>
+<script src="reports.js?v=26"></script>
+<script src="app.js?v=26"></script>
 <script src="https://accounts.google.com/gsi/client" async></script>
 </body>
 </html>

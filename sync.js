@@ -1,7 +1,7 @@
 /*
  * שמירה ברקע. כל שינוי מוצג מיד ונכנס לתור, והתור נשלח לשרת בלי לעצור את מי שעובד.
  * base הוא מה שהשרת אישר, ops הם שינויים שעוד לא אושרו, ומה שמוצג הוא base ועליו ops.
- * שינוי שנכשל יורד מהתצוגה ונשאר ב-fails, עד שמחליטים אם לנסות שוב או לוותר. שום דבר לא נשמר בדפדפן.
+ * שינוי שנכשל יורד מהתצוגה ונשאר ב-fails, עד שמחליטים אם לנסות שוב או לוותר. מה שהשרת אישר נשמר בדפדפן לחודש, כדי שהדף ייפתח מיד.
  */
 function Sync(H) {
   'use strict';
@@ -50,7 +50,7 @@ function Sync(H) {
     var batch = ops.slice(0, 50); sending = batch.length; gen++;
     H.call('applyExternal', [batch.map(wire)], function (r) {
       sending = 0; offline = false; wait = 3000; gen++;
-      ['invites', 'people'].forEach(function (k) { if (r[k]) base[k] = adopt(k, r[k], r.ids[k]); }); if (r.topics) base.topics = r.topics;
+      ['invites', 'people'].forEach(function (k) { if (r[k]) base[k] = adopt(k, r[k], r.ids[k]); }); if (r.topics) base.topics = r.topics; if (H.keep) H.keep(base);
       ops = ops.slice(batch.length);
       r.results.forEach(function (x, i) { if (x.error) fails.push({ op: batch[i], error: x.error, conflict: !!x.conflict }); });
       savedAt = Date.now(); H.change(r.results.some(function (x) { return !x.error; })); pump();
@@ -66,12 +66,14 @@ function Sync(H) {
     var g = gen;
     H.call('getExternal', [], function (s) {
       if (g !== gen) { if (ok) ok(false); return; }
-      var x = Object.assign({}, s); ['invites', 'people'].forEach(function (k) { x[k] = adopt(k, s[k]); }); base = x; savedAt = Date.now(); H.change(); if (ok) ok(true);
+      var x = Object.assign({}, s); ['invites', 'people'].forEach(function (k) { x[k] = adopt(k, s[k]); }); base = x; if (H.keep) H.keep(base); savedAt = Date.now(); H.change(); if (ok) ok(true);
     }, bad, 60000);
   }
 
   window.addEventListener('online', function () { if (offline) { offline = false; pump(); H.change(); } });
   return {
+    /** מצב מביקור קודם, עד שהטעינה מסתיימת. השרת בודק התנגשות לפי מה שכתוב בגיליון, ולכן אפשר כבר לעבוד. */
+    seed: function (x, t) { ['invites', 'people'].forEach(function (k) { x[k].forEach(function (r) { delete r.id; }); x[k] = adopt(k, x[k]); }); base = x; savedAt = t; H.change(); },
     view: view, load: load, uid: uid, ready: function () { return !!base; }, idle: function () { return !ops.length; }, fails: fails, savedAt: function () { return savedAt; },
     state: function () { return fails.length ? 'fail' : offline ? 'offline' : ops.length ? 'saving' : 'ok'; }, count: function () { return ops.length; },
     now: function () { offline = false; pump(); H.change(); },

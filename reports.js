@@ -1,9 +1,9 @@
-/* דוחות, מופעים ומגמות. כל החישובים נעשים כאן, על התשובות שהשרת החזיר למי שמחובר. שום דבר לא נשמר בדפדפן. */
+/* דוחות, מופעים ומגמות. כל החישובים נעשים כאן, על התשובות שהשרת החזיר למי שמחובר. עותק של הנתונים נשמר בדפדפן לחודש, ראו auth.js. */
 function Reports(H) {
   'use strict';
   var el = H.el, node = H.node, btn = H.btn, label = H.label, shift = H.shift, parse = H.parse;
   var D = null, loadedAt = 0, loading = false, PAGE = 30, SLOTS = ['#257de0', '#f47230', '#00b894'], GROUP = '#56675d';
-  var R = { preset: 'last', from: '', to: '', names: [], ev: '', shown: PAGE, by: 'topic', below: 0 }, T = { preset: 'all', from: '', to: '', picks: {} }, failed = false;
+  var R = { preset: 'last', from: '', to: '', names: [], mine: false, ev: '', shown: PAGE, by: 'topic', below: 0 }, T = { preset: 'all', from: '', to: '', picks: {} }, failed = false;
 
   // ---------- נתונים ----------
   // הנתונים נטענים פעם אחת ונשארים בזיכרון של הדף בלבד, עד לחיצה על רענון או עד 9:00 בבוקר
@@ -13,21 +13,25 @@ function Reports(H) {
     return !D || (loadedAt < nine.getTime() && Date.now() >= nine.getTime());
   }
   function load(force) {
-    if (!force && !stale()) { draw(); if (old) update(); return; }
+    if (!D && !force) { // המצב מהביקור הקודם: מוצג מיד, ונטען מחדש רק אם משהו השתנה מאז
+      var c = H.cache.get('data'); if (c) { raw = JSON.stringify(c.v.x); D = index(c.v.x); D.rev = c.v.rev; loadedAt = c.t; fit(R); fit(T); bar(); if (c.v.rev !== part(H.state().rev)) old = part(H.state().rev); }
+    }
+    if (!force && D) { draw(); if (!old && stale()) old = D.rev; if (old) update(); return; }
     if (loading) return;
-    var rev = H.state().rev; loading = true; failed = false; bar();
+    var rev = part(H.state().rev); loading = true; failed = false; bar();
     H.call('getData', [], function (x) {
-      loading = false; old = false; raw = JSON.stringify(x); D = index(x); D.rev = rev; fit(R); fit(T); loadedAt = Date.now(); bar(); draw();
+      loading = false; old = false; raw = JSON.stringify(x); D = index(x); D.rev = rev; H.cache.set('data', { rev: rev, x: x }); fit(R); fit(T); loadedAt = Date.now(); bar(); draw();
       if (force) H.refresh(); // גם שורת "ענו X מתוך Y"
     }, function (e) { loading = false; failed = true; bar(); if (D) draw(); H.fail(e); });
   }
   // ---------- עדכון ברקע ----------
   var raw = '', old = false, updating = false;
   /** הדף בדק מול השרת. rev = הסימון הנוכחי של הנתונים. */
+  function part(rev) { return String(rev || '').split('|')[0]; } // בלי השעה, שמשנה את מצב הטופס ולא את התשובות
   function check(rev) {
-    if (!D) return;
+    if (!D) return; rev = part(rev);
     if (D.rev === rev && !old) { loadedAt = Date.now(); bar(); return; }
-    old = rev; if (current()) update();
+    old = rev || 'x'; if (current()) update();
   }
   function update() {
     if (updating || loading) return; updating = true; var rev = old;
@@ -37,7 +41,7 @@ function Reports(H) {
         if (a && a.tagName === 'INPUT' && a.closest('.pan') && a.id !== 'rFind') return; // באמצע הקלדה בסינון. ננסה בבדיקה הבאה
         raw = now; D = index(x); fit(R); fit(T); if (current()) steady(draw);
       }
-      D.rev = rev; old = false; loadedAt = Date.now(); bar();
+      D.rev = rev; old = false; H.cache.set('data', { rev: rev, x: x }); loadedAt = Date.now(); bar();
     }, function () { updating = false; });
   }
   /** ציור מחדש בלי שמה שקוראים עכשיו יזוז, ובלי לסגור מה שפתוח. */
@@ -158,6 +162,7 @@ function Reports(H) {
   // כפתורי הסינון פותחים חלונית אחת בכל פעם, כדי שהתשובות יישארו קרובות לראש העמוד
   var PANS = [['rDate', 'panDate'], ['rWho', 'panWho'], ['rEv', 'panEv'], ['rSearch', 'panFind'], ['tDate', 'panTrend']];
   function pan(id, focus) {
+    if (id !== 'rWho' && choosing) { choosing = false; if (D) drawReportFilters(); }
     PANS.forEach(function (p) { var on = p[0] === id && el(p[1]).hidden; if (p[0] === 'rSearch' && id !== p[0] && el('rFind').value.trim()) on = true; el(p[1]).hidden = !on; el(p[0]).setAttribute('aria-expanded', String(on)); });
     if (focus) el(focus).focus({ preventScroll: true });
   }
@@ -247,19 +252,39 @@ function Reports(H) {
   }
 
   // ---------- דוחות ----------
+  var choosing = false, met = false; // choosing = בוחרים עכשיו מי החניכים שלי
+  function setMine(on) { R.mine = on && H.mine.get().length > 0; R.names = R.mine ? H.mine.get() : []; R.shown = PAGE; if (H.mine.get().length) H.mine.save(H.mine.get(), R.mine); }
+  function drawMine(box) {
+    var my = H.mine.get();
+    box.appendChild(node('p', 'לוחצים על החניכים שלך. הבחירה נשמרת רק בדפדפן הזה.', 'hint first'));
+    H.state().roster.forEach(function (n) {
+      var on = my.indexOf(n) >= 0, b = box.appendChild(btn(n, function () {
+        if (!H.mine.save(on ? my.filter(function (x) { return x !== n; }) : my.concat(n), true)) { H.say('הדפדפן לא מאפשר לשמור. אולי הגלישה פרטית', true); return; }
+        H.keepFocus(drawReportFilters);
+      })); b.dataset.k = 'my' + n; b.setAttribute('aria-pressed', String(on));
+    });
+    box.appendChild(btn('סיום', function () { choosing = false; setMine(true); pan('', 'rWho'); drawReportFilters(); drawReport(); }, 'done'));
+  }
   function drawReportFilters() {
+    if (!met) { met = true; if (!R.names.length && !R.ev && !opened && H.mine.on()) setMine(true); } // מי שעבד עם החניכים שלו ממשיך איתם
+    if (R.mine) { R.names = H.mine.get(); R.mine = R.names.length > 0; }
     fit(R);
     rangePicker(el('panDate'), R, function () { R.shown = PAGE; drawReportFilters(); drawReport(); });
     el('rDate').textContent = dateText(R);
     var box = el('rNames'); box.textContent = '';
-    var pick = function (names) { R.names = names; R.shown = PAGE; H.keepFocus(drawReportFilters); drawReport(); };
+    var pick = function (names) { if (R.mine) setMine(false); R.names = names; R.shown = PAGE; H.keepFocus(drawReportFilters); drawReport(); };
     var chip = function (text, on, fn) { var b = btn(text, fn); b.dataset.k = 'who' + text; b.setAttribute('aria-pressed', String(on)); box.appendChild(b); return b; };
-    chip('כולם', !R.names.length, function () { pick([]); pan('', 'rWho'); });
+    if (choosing) drawMine(box); else {
+    var my = H.mine.get();
+    chip('כולם', !R.names.length || R.mine, function () { pick([]); pan('', 'rWho'); });
     everyone().forEach(function (n) {
-      var on = R.names.indexOf(n) >= 0, b = chip(n, on, function () { pick(on ? R.names.filter(function (x) { return x !== n; }) : R.names.concat(n)); });
+      var on = !R.mine && R.names.indexOf(n) >= 0, b = chip(n, on, function () { pick(R.mine ? [n] : on ? R.names.filter(function (x) { return x !== n; }) : R.names.concat(n)); });
       if (H.state().roster.indexOf(n) < 0) b.title = 'חניך קודם';
     });
-    el('rWho').textContent = !R.names.length ? 'כל החניכים' : R.names.length === 1 ? R.names[0] : R.names.length + ' חניכים'; el('rWho').classList.toggle('set', R.names.length > 0);
+    box.appendChild(btn(my.length ? 'שינוי החניכים שלי' : 'בחירת החניכים שלי', function () { choosing = true; drawReportFilters(); }, 'link'));
+    }
+    el('rMine').setAttribute('aria-pressed', String(R.mine));
+    el('rWho').textContent = !R.names.length || R.mine ? 'כל החניכים' : R.names.length === 1 ? R.names[0] : R.names.length + ' חניכים'; el('rWho').classList.toggle('set', R.names.length > 0 && !R.mine);
     el('rEv').textContent = R.ev || 'כל המופעים'; el('rEv').classList.toggle('set', !!R.ev);
     drawEventNames(); drawView();
   }
@@ -278,7 +303,7 @@ function Reports(H) {
     var mode = one ? 'name' : R.by, sum = el('rSum'), body = el('rBody'); sum.textContent = ''; body.textContent = '';
     var base = onlyEvent(within(R.from, R.to)).filter(function (i) { return !R.names.length || R.names.indexOf(i.n) >= 0; });
     var items = base.filter(function (i) { return (!low || (i.r > 0 && i.r < low)) && (!q || i.x.toLowerCase().indexOf(q.toLowerCase()) >= 0); });
-    var days = daysIn(R.from, R.to), who = !R.names.length ? '' : R.names.length <= 3 ? R.names.join(', ') : R.names.length + ' חניכים';
+    var days = daysIn(R.from, R.to), who = R.mine ? 'החניכים שלי' : !R.names.length ? '' : R.names.length <= 3 ? R.names.join(', ') : R.names.length + ' חניכים';
     el('rTitle').textContent = (R.ev ? R.ev + ', ' : '') + (who ? who + ', ' : day ? '' : 'כל החניכים, ') + range(R.from, R.to); el('rSearch').classList.toggle('set', !!q);
     var latest = lastDay(); el('rNow').hidden = !day || R.from === latest; el('rNow').textContent = latest === H.state().today ? 'חזרה להיום' : 'חזרה ליום האחרון';
     el('rNow').onclick = function () { R.preset = 'last'; fit(R); R.shown = PAGE; drawReportFilters(); drawReport(); };
@@ -307,7 +332,7 @@ function Reports(H) {
         var d = node('details'); d.open = some || !day; d.className = 'data'; d.appendChild(node('summary', some ? 'השוואה' : 'סיכום לפי חניך'));
         d.appendChild(table(['חניך', 'ממוצע', 'לעומת הקבוצה', 'ימים שמילא', 'דירוגים נמוכים'], people.map(function (n) {
           var mine = base.filter(function (i) { return i.n === n; }), did = days.filter(function (x) { return has(x, n); }).length, miss = missedDays(n, R.from, R.to).length;
-          return [link(n, function () { H.go('Reports', function () { R.names = [n]; R.shown = PAGE; }); }), score(mean(mine)), signed(gap(mine)), did + '/' + (did + miss), mine.filter(isLow).length];
+          return [link(n, function () { H.go('Reports', function () { R.names = [n]; R.mine = false; R.shown = PAGE; }); }), score(mean(mine)), signed(gap(mine)), did + '/' + (did + miss), mine.filter(isLow).length];
         }), 3));
         sum.appendChild(d);
       }
@@ -390,9 +415,10 @@ function Reports(H) {
     window.addEventListener('afterprint', function () { document.title = t; drawReport(); }, { once: true });
     window.print();
   }
+  var opened = false; // הגיעו לדוח מקישור מסוים, ולכן לא מסננים לבד
   function open(from, to, names, preset) {
     H.go('Reports', function () {
-      R.from = from; R.to = to; R.names = names || []; R.ev = ''; R.shown = PAGE; R.preset = preset || (from === to ? '' : 'custom'); el('rFind').value = ''; R.below = 0;
+      R.from = from; R.to = to; R.names = names || []; R.mine = false; opened = true; R.ev = ''; R.shown = PAGE; R.preset = preset || (from === to ? '' : 'custom'); el('rFind').value = ''; R.below = 0;
       if (D && from === to && from === lastDay()) R.preset = 'last';
     });
   }
@@ -421,7 +447,7 @@ function Reports(H) {
     if (!name && R.was) { R.preset = R.was[0]; R.from = R.was[1]; R.to = R.was[2]; R.was = null; }
     R.ev = name; R.shown = PAGE; pan('', 'rEv'); drawReportFilters(); drawReport();
   }
-  function openEvent(name) { H.go('Reports', function () { R.was = ['last']; R.preset = 'all'; R.names = []; R.below = 0; R.ev = name; R.shown = PAGE; el('rFind').value = ''; }); }
+  function openEvent(name) { H.go('Reports', function () { R.was = ['last']; R.preset = 'all'; R.names = []; R.mine = false; opened = true; R.below = 0; R.ev = name; R.shown = PAGE; el('rFind').value = ''; }); }
 
   // ---------- מגמות ----------
   function drawTrendFilters() { fit(T); el('tMax').textContent = H.state().maxRating; rangePicker(el('panTrend'), T, function () { el('tDate').textContent = dateText(T); drawTrends(); }); el('tDate').textContent = dateText(T); }
@@ -521,6 +547,10 @@ function Reports(H) {
   var tick = function () { if (D && document.visibilityState === 'visible' && !el('app').hidden && current() && stale()) load(false); };
   setInterval(tick, 60000); document.addEventListener('visibilitychange', tick);
   el('rFind').oninput = function () { R.shown = PAGE; drawReport(); };
+  el('rMine').onclick = function () { // בפעם הראשונה בוחרים מי הם, ואחר כך הכפתור מדליק ומכבה
+    if (!H.mine.get().length) { choosing = true; el('panWho').hidden = true; pan('rWho'); drawReportFilters(); return; }
+    setMine(!R.mine); pan(''); drawReportFilters(); drawReport();
+  };
   el('rPrint').onclick = el('rPrint2').onclick = print;
   el('evq').onchange = function () { if (D) setEvent(el('evq').value); };
   var wide = window.innerWidth;

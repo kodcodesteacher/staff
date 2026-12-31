@@ -2,10 +2,25 @@
 function Auth(H) {
   'use strict';
   var el = H.el;
-  // אחרי הכניסה עם Google השרת נותן למכשיר מפתח, והוא נשמר בדפדפן. חוץ ממנו נשמרות רק טיוטות של לו"ז ושאלות. שמות, טלפונים ומשובים לא נשמרים
+  // אחרי הכניסה עם Google השרת נותן למכשיר מפתח, והוא נשמר בדפדפן. חוץ ממנו נשמרים טיוטות, ועותק של המצב האחרון (cache למטה).
   var KEEP = 'daily-feedback-session', session = '';
   try { session = localStorage.getItem(KEEP) || ''; } catch (e) {}
-  function keep(id) { session = id; try { if (id) localStorage.setItem(KEEP, id); else localStorage.removeItem(KEEP); } catch (e) {} }
+  // המצב האחרון נשמר בדפדפן לחודש, כדי שהאתר ייפתח מיד בזמן שבודקים מול השרת. הוא שייך לחיבור הזה ונמחק ביציאה או כשהחיבור פג
+  var CACHE = 'staff-cache-', cache = {
+    get: function (name) { try { var x = JSON.parse(localStorage.getItem(CACHE + name) || 'null'); return x && session && x.k === session.slice(0, 12) && Date.now() - x.t < 30 * 864e5 && x.t <= Date.now() ? x : null; } catch (e) { return null; } },
+    set: function (name, v) { if (!session) return; try { localStorage.setItem(CACHE + name, JSON.stringify({ k: session.slice(0, 12), t: Date.now(), v: v })); } catch (e) { try { localStorage.removeItem(CACHE + name); } catch (x) {} } },
+    clear: function () { try { Object.keys(localStorage).forEach(function (k) { if (k.indexOf(CACHE) === 0) localStorage.removeItem(k); }); } catch (e) {} },
+  };
+  /** התאריך והשעה בשעון של השרת, כדי שמצב שנשמר אתמול יוצג נכון ביחס להיום. */
+  function today() { return new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Jerusalem' }); }
+  function hour() { return Number(new Date().toLocaleString('en-GB', { timeZone: 'Asia/Jerusalem', hour: '2-digit', hour12: false })) % 24; }
+  /** השורה "מוצג מה שהיה קודם", עד שהשרת עונה. */
+  function checking(t, again) {
+    var n = el('checking'); if (!n) return; n.hidden = !t; if (!t) return; var d = new Date(t), same = d.toDateString() === new Date().toDateString();
+    n.textContent = (again ? 'אין חיבור לשרת. מוצג מה שהיה ב-' : 'בודק אם משהו השתנה. מוצג מה שהיה ב-') + (same ? '' : d.getDate() + '/' + (d.getMonth() + 1) + ' בשעה ') + d.getHours() + ':' + ('0' + d.getMinutes()).slice(-2) + '. ';
+    if (again) { var b = document.createElement('button'); b.className = 'link'; b.textContent = 'ניסיון נוסף'; b.onclick = again; n.appendChild(b); }
+  }
+  function keep(id) { if (!id || id !== session) cache.clear(); session = id; try { if (id) localStorage.setItem(KEEP, id); else localStorage.removeItem(KEEP); } catch (e) {} }
   function send(body, ms) {
     var stop = new AbortController(), t = ms && setTimeout(function () { stop.abort(); }, ms), end = function (x) { clearTimeout(t); return x; };
     return fetch(SETTINGS.API_URL, { method: 'POST', body: JSON.stringify(body), credentials: 'omit', signal: stop.signal }).then(end, function (e) { end(); throw e; });
@@ -35,7 +50,7 @@ function Auth(H) {
   /** בקשה מאחורי הקלעים: לא פותחת מסך כניסה ולא מציגה שגיאה באמצע עבודה. */
   function quiet(fn, args, ok, bad) {
     bad = bad || function () {}; if (!session) { bad(); return; }
-    send({ session: session, device: navigator.userAgent, fn: fn, args: args }, 60000).then(function (r) { return r.json(); }).then(function (r) { if ('data' in r) ok(r.data); else bad(r.error); }, function () { bad(); });
+    var used = session; send({ session: used, device: navigator.userAgent, fn: fn, args: args }, 60000).then(function (r) { return r.json(); }).then(function (r) { if ('data' in r) ok(r.data); else { if (r.login && session === used) keep(''); bad(r.error); } }, function () { bad(); });
   }
 
   // מה שנכתב בדף נשמר, והפעולה שנקטעה ממשיכה לבד אחרי ההתחברות
@@ -101,5 +116,5 @@ function Auth(H) {
     document.addEventListener('visibilitychange', function () { used = Date.now(); go(1e4); });
   }
 
-  return { call: call, quiet: quiet, watch: watch, menu: menu, signOut: signOut, email: function () { return email; }, active: function () { return !!(token || session); } };
+  return { cache: cache, today: today, hour: hour, checking: checking, call: call, quiet: quiet, watch: watch, menu: menu, signOut: signOut, email: function () { return email; }, active: function () { return !!(token || session); } };
 }

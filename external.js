@@ -42,7 +42,7 @@
   });
 
   // ---------- שמירה ברקע ----------
-  var sync = Sync({ call: auth.call, change: changed_, blank: { name: '', phone: '', by: '', type: '', status: '', subject: '', date: '', notes: '', how: '', gender: '', subjects: '', when: '', about: '' } });
+  var sync = Sync({ call: auth.call, keep: function (b) { auth.cache.set('external', b); }, change: changed_, blank: { name: '', phone: '', by: '', type: '', status: '', subject: '', date: '', notes: '', how: '', gender: '', subjects: '', when: '', about: '' } });
 
   function load(quiet) {
     if (!sync.idle()) { if (!quiet) say('יש שינויים שעוד נשמרים. אפשר לרענן כשזה יסתיים'); return; }
@@ -517,5 +517,9 @@
     var free = function () { return S && sync.idle() && !el('dlg').open && !Object.keys(sel).length && !el('app').hidden && !(document.activeElement && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName)); };
     if (free()) auth.quiet('pulse', [true], function (x) { if (x.ext === stamp || !free()) return; stamp = x.ext; load(true); });
   });
-  load();
+  (function () {
+    var c = auth.cache.get('external'), get = function () { sync.load(function () { auth.checking(0); }, function (e) { if (S) auth.checking(c.t, function () { auth.checking(c.t); get(); }); else fail(e); }); };
+    if (c) { c.v.today = auth.today(); sync.seed(c.v, c.t); auth.checking(c.t); }
+    get();
+  })();
 })();
