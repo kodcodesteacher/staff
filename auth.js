@@ -2,7 +2,7 @@
 function Auth(H) {
   'use strict';
   var el = H.el;
-  // אחרי הכניסה עם Google השרת נותן למכשיר מפתח, וזה הדבר היחיד שנשמר בדפדפן. שמות, טלפונים ומשובים לא נשמרים
+  // אחרי הכניסה עם Google השרת נותן למכשיר מפתח, והוא נשמר בדפדפן. חוץ ממנו נשמרות רק טיוטות של לו"ז ושאלות. שמות, טלפונים ומשובים לא נשמרים
   var KEEP = 'daily-feedback-session', session = '';
   try { session = localStorage.getItem(KEEP) || ''; } catch (e) {}
   function keep(id) { session = id; try { if (id) localStorage.setItem(KEEP, id); else localStorage.removeItem(KEEP); } catch (e) {} }
@@ -30,6 +30,12 @@ function Auth(H) {
         else ok(r.data);
       })
       .catch(function (e) { bad(e instanceof TypeError || e.name === 'AbortError' ? again('אין חיבור לשרת. כדאי לבדוק את האינטרנט ולנסות שוב') : e); });
+  }
+
+  /** בקשה מאחורי הקלעים: לא פותחת מסך כניסה ולא מציגה שגיאה באמצע עבודה. */
+  function quiet(fn, args, ok, bad) {
+    bad = bad || function () {}; if (!session) { bad(); return; }
+    send({ session: session, device: navigator.userAgent, fn: fn, args: args }, 60000).then(function (r) { return r.json(); }).then(function (r) { if ('data' in r) ok(r.data); else bad(r.error); }, function () { bad(); });
   }
 
   // מה שנכתב בדף נשמר, והפעולה שנקטעה ממשיכה לבד אחרי ההתחברות
@@ -83,9 +89,17 @@ function Auth(H) {
 
   function signOut() {
     if (window.google && google.accounts) google.accounts.id.disableAutoSelect();
-    var old = session, done = function () { location.reload(); }; keep('');
+    var old = session, done = function () { location.reload(); }; keep(''); try { localStorage.removeItem('daily-feedback-drafts'); } catch (e) {}
     if (old) send({ session: old, fn: 'logout' }).then(done, done); else done();
   }
 
-  return { call: call, menu: menu, signOut: signOut, email: function () { return email; }, active: function () { return !!(token || session); } };
+  /** בודק מדי פעם אם משהו השתנה, רק כשהדף מולנו. מי שלא נגע בדף עשר דקות נבדק לעיתים רחוקות יותר. */
+  function watch(check) {
+    var used = Date.now(), last = Date.now(), go = function (gap) { if (document.visibilityState !== 'visible' || !session || Date.now() - last < gap) return; last = Date.now(); check(); };
+    ['pointerdown', 'keydown', 'scroll'].forEach(function (e) { window.addEventListener(e, function () { used = Date.now(); }, { passive: true }); });
+    setInterval(function () { go(Date.now() - used > 6e5 ? 3e5 : 58e3); }, 6e4);
+    document.addEventListener('visibilitychange', function () { used = Date.now(); go(1e4); });
+  }
+
+  return { call: call, quiet: quiet, watch: watch, menu: menu, signOut: signOut, email: function () { return email; }, active: function () { return !!(token || session); } };
 }

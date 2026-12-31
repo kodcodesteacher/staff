@@ -512,8 +512,10 @@
   ['iFind', 'iWhen', 'iBy', 'iType'].forEach(function (id) { el(id).oninput = drawInv; }); el('pFind').oninput = drawPeo;
   el('dlg').addEventListener('cancel', function (e) { if (!leave()) e.preventDefault(); else changed = false; });
   window.addEventListener('beforeunload', function (e) { if (changed || !sync.idle() || sync.fails.length) e.preventDefault(); });
-  document.addEventListener('visibilitychange', function () { // אנשים אחרים עורכים את הגיליון: בחזרה לדף הוא מתעדכן, אם לא באמצע עבודה
-    if (document.visibilityState === 'visible' && S && auth.active() && sync.idle() && !el('dlg').open && !Object.keys(sel).length && !el('app').hidden && Date.now() - sync.savedAt() > 60000) load(true);
+  var stamp = '';
+  auth.watch(function () { // אנשים אחרים עורכים את הגיליון: אם הוא השתנה הדף מתעדכן לבד, אבל לא באמצע עבודה
+    var free = function () { return S && sync.idle() && !el('dlg').open && !Object.keys(sel).length && !el('app').hidden && !(document.activeElement && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName)); };
+    if (free()) auth.quiet('pulse', [true], function (x) { if (x.ext === stamp || !free()) return; stamp = x.ext; load(true); });
   });
   load();
 })();

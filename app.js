@@ -1,7 +1,7 @@
 (function () {
   'use strict';
   if (window.top !== window.self) { document.body.textContent = 'הדף לא נפתח בתוך אתר אחר.'; return; } // נגד הטמעה בדף זר
-  var S = null, sel = null, dirty = false, formDirty = false, busy = false, loadedAt = 0, msgTimer;
+  var S = null, sel = null, dirty = false, editing = false, formDirty = false, busy = false, loadedAt = 0, msgTimer;
   var MARK = '{מופע}';
   var NAMES = ['ראשון','שני','שלישי','רביעי','חמישי','שישי','שבת'];
   function el(id) { return document.getElementById(id); }
@@ -26,23 +26,70 @@
     if (busy) return;
     var args = Array.prototype.slice.call(arguments, 2), text = button.textContent; busy = true;
     button.disabled = true; button.textContent = 'רגע...';
-    var sets = ['planEdit', 'formSet'], was = sets.map(function (id) { return el(id).disabled; });
+    var from = Date.now(), sets = ['planEdit', 'formSet'], was = sets.map(function (id) { return el(id).disabled; });
     sets.forEach(function (id) { el(id).disabled = true; });
     var back = function () { busy = false; button.disabled = false; button.textContent = text; sets.forEach(function (id, i) { el(id).disabled = was[i]; }); };
     call(fn, args, function (s) {
       back();
-      if (fn === 'saveDay') dirty = false; if (fn === 'saveForm') formDirty = false;
-      apply(s);
+      if (fn === 'saveDay') { dirty = editing = false; forget('day:' + args[0]); } if (fn === 'saveForm') { formDirty = formTyped = false; forget('form'); }
+      apply(s, from);
       say(fn === 'saveForm' ? (S.current ? 'הטופס עודכן' : 'השאלות נשמרו') : fn === 'saveDay' ? (args[3] ? 'הטופס עודכן' + (S.current && S.current.why === 'wait' ? ', וייפתח לתשובות ב-' + S.openHour + ':00' : '') : 'הלו"ז נשמר') : fn === 'setFormOpen' ? (args[0] ? 'הטופס פתוח לתשובות' : 'הטופס סגור לתשובות') : fn.indexOf('preview') === 0 ? 'הסיכום נשלח אליך במייל' : 'בוצע');
     }, function (e) { back(); status(); formStatus(); fail(e); });
   }
 
   /** מצב חדש מהשרת. מה שעוד לא נשמר בדף נשאר כמו שהוא. */
-  function apply(s) {
-    if (S && s.today !== S.today && sel === S.today && !dirty) sel = s.today; // הדף נשאר פתוח מאתמול
-    S = s; loadedAt = Date.now(); render(dirty);
+  function apply(s, from) {
+    var first = !S;
+    if (S && s.today !== S.today && sel === S.today && !dirty && !editing) sel = s.today; // הדף נשאר פתוח מאתמול
+    S = s; loadedAt = Date.now(); if (first) recall(); merge(s.drafts, from || 0); render(dirty ? typed : editing);
   }
-  function refresh(quiet) { call('getState', [], function (s) { apply(s); if (quiet !== true) say('עודכן'); }, quiet === true ? function () {} : fail); }
+  function refresh(quiet) {
+    var from = Date.now(), silent = quiet === true;
+    (silent ? auth.quiet : call)('getState', [], function (s) {
+      if (silent && (busy || !same(s))) { if (!busy) keepFocus(function () { apply(s, from); }); return; }
+      if (silent) { S = s; return; }
+      apply(s, from); say('עודכן');
+    }, silent ? function () {} : fail);
+  }
+  /** האם יש במצב החדש משהו שמוצג בדף והשתנה. */
+  function same(s) { var cut = function (x) { return JSON.stringify(Object.assign({}, x, { rev: 0, hour: 0 })); }; return cut(s) === cut(S) && s.hour === S.hour; }
+
+  // ---------- טיוטות ----------
+  // כל שינוי נשמר מיד בדפדפן, ואחרי רגע גם בשרת, ולכן הוא מחכה גם אחרי יציאה מהדף וגם במכשיר אחר.
+  // t = מתי נכתב. s = מתי השרת אישר. base = איך נראה מה ששמור כשהתחלנו, כדי לדעת אם מישהו שינה אותו בינתיים
+  var DKEY = 'daily-feedback-drafts', DR = {}, kept = true, pushTimer, seenDraft = 0, dayBase = '', formBase = '', resumed = 0, typed = false, formTyped = false; // typed = נכתב משהו בדף הזה, ולא רק נטענה טיוטה
+  function store() { try { if (Object.keys(DR).length) localStorage.setItem(DKEY, JSON.stringify({ me: S.me, d: DR })); else localStorage.removeItem(DKEY); kept = true; } catch (e) { kept = false; } }
+  function recall() { try { var x = JSON.parse(localStorage.getItem(DKEY) || 'null'); if (x && x.me === S.me && x.d) DR = x.d; } catch (e) {} }
+  function merge(server, from) {
+    if (!server) return;
+    var active = function (k) { return k === 'form' ? formTyped : typed && k === 'day:' + sel; };
+    Object.keys(DR).forEach(function (k) { if (!server[k] && DR[k].s && DR[k].s < from && !active(k)) delete DR[k]; }); // נשמרה או בוטלה במכשיר אחר
+    Object.keys(server).forEach(function (k) { if (!active(k) && (!DR[k] || server[k].t > DR[k].t)) DR[k] = Object.assign({ s: 1 }, server[k]); });
+    Object.keys(DR).forEach(function (k) { if (k !== 'form' && k.slice(4) < S.today && !(S.current && S.current.date === k.slice(4))) forget(k); });
+    store(); if (Object.keys(DR).some(function (k) { return !DR[k].s; })) pushSoon();
+  }
+  function note(k, base, v) { DR[k] = { t: Date.now(), base: base, v: v }; store(); pushSoon(); }
+  function forget(k) { if (!DR[k]) return; delete DR[k]; store(); }
+  function discard(k) { forget(k); auth.quiet('saveDraft', [k, null], function () {}); }
+  function pushSoon() { clearTimeout(pushTimer); pushTimer = setTimeout(push, 2500); }
+  function push() {
+    clearTimeout(pushTimer);
+    Object.keys(DR).filter(function (k) { return !DR[k].s; }).forEach(function (k) {
+      var d = DR[k]; auth.quiet('saveDraft', [k, { t: d.t, base: d.base, v: d.v }], function () {
+        if (DR[k] === d) { d.s = Date.now(); store(); } else if (!DR[k]) auth.quiet('saveDraft', [k, null], function () {}); // נשמר או בוטל בזמן השליחה
+      });
+    });
+  }
+  function sign(x) { var s = JSON.stringify(x), h = 5381; for (var i = 0; i < s.length; i++) h = (h * 33 ^ s.charCodeAt(i)) >>> 0; return h.toString(36) + s.length; }
+  function daySign() { var d = saved(); return sign([d.events, d.question, !!d.noQuestion, d.extras || []]); }
+  function formSign() { return sign([S.form.events, S.form.extras, S.form.fixed]); }
+  function clock(t) { var d = new Date(t), today = new Date().toDateString() === d.toDateString(); return (today ? 'היום' : d.getDate() + '/' + (d.getMonth() + 1)) + ' בשעה ' + d.getHours() + ':' + ('0' + d.getMinutes()).slice(-2); }
+  /** שורה מעל העריכה: ממשיכים מטיוטה, או שמישהו שינה בינתיים את מה ששמור. */
+  function draftNote(id, on, was, now, d, drop) {
+    var n = el(id), moved = on && was !== now; n.hidden = !(moved || (on && d)); if (n.hidden) return; n.textContent = '';
+    n.appendChild(document.createTextNode((d ? 'ממשיכים מהטיוטה שלך מ' + clock(d) + '. ' : '') + (moved ? 'בינתיים נשמר כאן שינוי אחר, ושמירה עכשיו תחליף אותו. ' : '')));
+    n.appendChild(btn('מחיקת הטיוטה', drop, 'link'));
+  }
 
   function render(keepEditor) {
     el('loading').hidden = true; el('install').hidden = S.ready; el('app').hidden = !S.ready; el('links').hidden = !S.ready; el('update').hidden = !S.ready || !S.needsUpdate;
@@ -50,68 +97,78 @@
     if (!sel) sel = S.today;
     auth.menu('./', S.external, S.owner, [['פתיחת הטופס', S.links.form], ['גיליון הנתונים', S.links.sheet]]);
     renderLive(); renderHow();
-    if (!formDirty) loadForm(); else formStatus();
+    if (!formTyped && ((DR.form ? DR.form.t : 0) !== formResumed || (!DR.form && formSign() !== formBase))) loadForm(); else formStatus();
     renderWeek();
     if (!keepEditor) loadDay(); else status();
   }
 
-  /** התשובה ל"מה קורה עכשיו". */
+  /** התשובה ל"מה קורה עכשיו": שורה אחת, ופעולה ראשית אחת לפי המצב. השאר ב"עוד פעולות". */
   function renderLive() {
-    var live = el('live'), c = S.current, today = S.schedule[S.today], shown = null; live.textContent = '';
-    var p = function (text, cls) { live.appendChild(node('p', text, cls)); }, head = function (t) { live.appendChild(node('p')).appendChild(node('b', t)); };
+    var live = el('live'), c = S.current, today = S.schedule[S.today], now = !!c && c.date === S.today; live.textContent = '';
+    var p = function (text, cls) { return live.appendChild(node('p', text, cls)); }, acts = node('div', null, 'acts');
     var count = function (x) { return x.complete ? 'כולם ענו' : 'ענו ' + x.answered.length + ' מתוך ' + x.total; };
     var bar = function (x) {
-      p(count(x)); var m = node('div', null, 'meter'), i = node('i'); i.style.width = Math.min(100, x.total ? x.answered.length / x.total * 100 : 0) + '%'; m.appendChild(i); live.appendChild(m);
-      if (x.repeats && x.repeats.length) p('נשלח יותר מפעם אחת: ' + x.repeats.map(function (r) { return r[0] + ' (' + r[1] + ' פעמים)'; }).join(', ') + '. מוצגת התשובה האחרונה.', 'miss');
+      var m = node('div', null, 'meter'), i = node('i'); i.style.width = Math.min(100, x.total ? x.answered.length / x.total * 100 : 0) + '%'; m.appendChild(i); live.appendChild(m);
       if (!x.complete && x.missing.length) p('עוד לא ענו: ' + x.missing.join(', '), 'miss');
     };
-    if (!S.roster.length) head(S.owner ? 'כדי להתחיל, צריך למלא את רשימת החניכים בעמוד ההגדרות.' : 'מנהל צריך למלא את רשימת החניכים.');
-    else if (c && c.date === S.today) { head(c.open !== false ? 'הטופס פתוח: ' + label(c.date) : c.why === 'wait' ? 'הטופס של היום מוכן, וייפתח לתשובות ב-' + S.openHour + ':00.' : c.why === 'done' ? 'כולם ענו, והטופס נסגר: ' + label(c.date) : 'הטופס סגור לתשובות: ' + label(c.date)); if (c.why !== 'done') bar(c); shown = c.date; }
-    else {
-      head(!today || !today.events.length ? 'אין עדיין לו"ז להיום.' : S.old && S.old.date === S.today ? 'היום החניכים עונים על הטופס הישן.' : S.autoPublish && S.hour < S.publishHour ? 'הלו"ז של היום שמור. הטופס יתעדכן לבד בסביבות ' + S.publishHour + ':00.' : 'הלו"ז של היום שמור, אבל עוד לא בטופס.');
-      if (c) { p('בטופס עדיין: ' + label(c.date) + ', ' + count(c) + (c.open === false ? ', סגור לתשובות' : '') + '.', 'miss'); shown = c.date; }
+    var twice = function (x) { if (x.repeats && x.repeats.length) p('נשלח יותר מפעם אחת: ' + x.repeats.map(function (r) { return r[0] + ' (' + r[1] + ' פעמים)'; }).join(', ') + '. מוצגת התשובה האחרונה.', 'miss'); };
+    var report = function (d, cls) { return btn('לדוח המלא', function () { reports.open(d, d, []); }, cls); };
+    var toggle = function (text, open, cls) { return btn(text, function () { run(this, 'setFormOpen', open); }, cls); };
+    var add = function (b) { if (b) acts.appendChild(b); };
+    if (!S.roster.length) p(S.owner ? 'כדי להתחיל, צריך למלא את רשימת החניכים בעמוד ההגדרות.' : 'מנהל צריך למלא את רשימת החניכים.', 'big');
+    else if (now && c.open === false && c.why === 'wait') {
+      p('הטופס מוכן, וייפתח ב-' + S.openHour + ':00', 'big');
+      add(copyBtn('main')); add(toggle('לפתוח עכשיו', true, 'link'));
+    } else if (now && c.complete) {
+      p('כולם ענו' + (c.open === false ? ', והטופס נסגר' : ''), 'big'); twice(c);
+      add(report(c.date, 'main')); if (c.open === false) add(toggle('לפתוח שוב לתיקון', true, 'link'));
+    } else if (now) {
+      p((c.open === false ? 'הטופס סגור כרגע. ' : 'הטופס פתוח. ') + count(c), 'big'); bar(c); twice(c);
+      if (c.open === false) add(toggle('פתיחת הטופס', true, 'main')); else add(copyBtn('main'));
+      if (c.answered.length) add(report(c.date, 'link'));
+    } else {
+      p(!today || !today.events.length ? 'אין עדיין לו"ז להיום' : S.old && S.old.date === S.today ? 'היום החניכים עונים על הטופס הישן' : S.autoPublish && S.hour < S.publishHour ? 'הלו"ז של היום שמור. הטופס יתעדכן לבד בסביבות ' + S.publishHour + ':00' : 'הלו"ז של היום שמור, אבל עוד לא בטופס', 'big');
+      if (c) { var prev = p('הטופס האחרון, ' + label(c.date) + ': ' + count(c) + '. ', 'miss'); prev.appendChild(report(c.date, 'link')); }
     }
-    if (S.old) { p('מהטופס הישן: ' + label(S.old.date)); bar(S.old); if (!shown || S.old.date > shown) shown = S.old.date; }
+    if (S.old) { p('מהטופס הישן, ' + label(S.old.date) + ': ' + count(S.old)); bar(S.old); twice(S.old); add(report(S.old.date, 'link')); }
     if (S.authUrl) {
-      var ask = node('p', 'חסרה הרשאה לקריאת הטפסים הישנים. '), go = node('a', 'אישור ההרשאה'); go.href = S.authUrl; go.target = '_blank'; go.rel = 'noopener'; ask.appendChild(go); live.appendChild(ask);
+      var ask = p('חסרה הרשאה לקריאת הטפסים הישנים. '), go = node('a', 'אישור ההרשאה'); go.href = S.authUrl; go.target = '_blank'; go.rel = 'noopener'; ask.appendChild(go);
     } else if (S.oldError) p('קריאת הטפסים הישנים נכשלה: ' + S.oldError, 'miss');
-    if (S.roster.length && lacks(today)) {
-      var need = node('p', 'חסרה שאלה יומית להיום.', 'need'); need.appendChild(btn('להוספה', function () {
-        if (sel !== S.today) go(S.today); if (sel !== S.today) return;
-        el('askBox').scrollIntoView({ block: 'center' }); el('question').focus({ preventScroll: true });
-      }, 'link')); live.appendChild(need);
+    if (S.oldError || S.authUrl) add(btn('בדיקה חוזרת', function () { run(this, 'retryOldForms'); }));
+    var open = Object.keys(DR).filter(function (k) { return k !== 'day:' + sel; }).sort();
+    if (open.length) {
+      var d = p('טיוטות שעוד לא שמרת: ', 'miss');
+      open.forEach(function (k, i) { if (i) d.appendChild(document.createTextNode(', ')); d.appendChild(btn(k === 'form' ? 'השאלות הקבועות' : label(k.slice(4)), function () { if (k === 'form') go2('Form'); else go2day(k.slice(4)); }, 'link')); });
     }
-    var acts = node('div', null, 'acts');
-    if (shown) acts.appendChild(btn('לדוח המלא', function () { reports.open(shown, shown, []); }));
-    if (c && S.links.form) acts.appendChild(btn('העתקת קישור', function () {
+    if (S.roster.length && lacks(today) && sel !== S.today) p('חסרה שאלה יומית להיום.', 'need').appendChild(btn('להוספה', function () { go2day(S.today); if (sel === S.today) edit(true); }, 'link'));
+    if (acts.firstChild) live.appendChild(acts);
+  }
+  function copyBtn(cls) {
+    return S.links.form ? btn('העתקת קישור', function () {
       var bad = function () { say('לא הצלחנו להעתיק. אפשר להעתיק מ"פתיחת הטופס" למעלה', true); };
       if (navigator.clipboard) navigator.clipboard.writeText(S.links.form).then(function () { say('הקישור הועתק'); }, bad); else bad();
-    }));
-    if (c && c.open !== undefined) acts.appendChild(btn(c.open ? 'סגירת הטופס' : 'פתיחת הטופס עכשיו', function () { run(this, 'setFormOpen', !c.open); }));
-    acts.appendChild(S.oldError || S.authUrl ? btn('בדיקה חוזרת', function () { run(this, 'retryOldForms'); }) : btn('רענון', refresh));
-    live.appendChild(acts);
+    }, cls) : null;
   }
 
   function renderHow() {
     var ol = el('how'); ol.textContent = '';
-    ['מזינים את המופעים ואת השאלה היומית ושומרים.', S.autoPublish ? 'בסביבות ' + S.publishHour + ':00 הטופס מתעדכן לבד. אפשר גם לעדכן מיד.' : 'לוחצים על עדכון הטופס.', 'החניכים ממלאים תמיד באותו קישור.' + (S.openHour != null ? ' אפשר לענות מ-' + S.openHour + ':00.' : '') + (S.closeWhenDone ? ' כשכולם ענו הטופס נסגר עד הטופס הבא.' : ''), 'התשובות מופיעות בלשונית דוחות.'].forEach(function (t) { ol.appendChild(node('li', t)); });
+    ['מזינים את המופעים ואת השאלה היומית ושומרים.', S.autoPublish ? 'בסביבות ' + S.publishHour + ':00 הטופס מתעדכן לבד. אפשר גם לעדכן מיד.' : 'לוחצים על "שמירה ועדכון הטופס".', 'החניכים ממלאים תמיד באותו קישור.' + (S.openHour != null ? ' אפשר לענות מ-' + S.openHour + ':00.' : '') + (S.closeWhenDone ? ' כשכולם ענו הטופס נסגר עד הטופס הבא.' : ''), 'התשובות מופיעות בלשונית דוחות.'].forEach(function (t) { ol.appendChild(node('li', t)); });
   }
 
   function renderWeek() {
     var w = el('week'), start = shift(sel, -parse(sel).getUTCDay()); w.textContent = '';
-    var prev = btn('‹', function () { go(shift(sel, -7)); }, 'nav'); prev.setAttribute('aria-label', 'שבוע קודם'); w.appendChild(prev);
+    var prev = btn('‹', function () { go2day(shift(sel, -7)); }, 'nav'); prev.setAttribute('aria-label', 'שבוע קודם'); w.appendChild(prev);
     for (var i = 0; i < 7; i++) (function (d, i) {
-      var day = S.schedule[d], b = btn(null, function () { go(d); }, 'day' + (day && day.events.length ? ' has' : '') + (d >= S.today && lacks(day) ? ' noq' : '') + (d === sel ? ' on' : '') + (d === S.today ? ' today' : ''));
+      var day = S.schedule[d], b = btn(null, function () { go2day(d); }, 'day' + (day && day.events.length ? ' has' : '') + (d >= S.today && lacks(day) ? ' noq' : '') + (DR['day:' + d] ? ' draft' : '') + (d === sel ? ' on' : '') + (d === S.today ? ' today' : ''));
       b.appendChild(node('span', "אבגדהוש"[i] + "׳")); b.appendChild(node('small', parse(d).getUTCDate() + '/' + (parse(d).getUTCMonth() + 1))); b.appendChild(node('span', '', 'dot'));
-      b.setAttribute('aria-label', label(d) + (day && day.events.length ? ', יש לו"ז' : '') + (d >= S.today && lacks(day) ? ', חסרה שאלה יומית' : '')); if (d === sel) b.setAttribute('aria-current', 'date'); b.dataset.k = 'day' + i; w.appendChild(b);
+      b.setAttribute('aria-label', label(d) + (day && day.events.length ? ', יש לו"ז' : '') + (d >= S.today && lacks(day) ? ', חסרה שאלה יומית' : '') + (DR['day:' + d] ? ', יש טיוטה שלא נשמרה' : '')); if (d === sel) b.setAttribute('aria-current', 'date'); b.dataset.k = 'day' + i; w.appendChild(b);
     })(shift(start, i), i);
-    var next = btn('›', function () { go(shift(sel, 7)); }, 'nav'); next.setAttribute('aria-label', 'שבוע הבא');
-    var home = btn(sel === S.today ? 'היום' : 'חזרה להיום', function () { go(S.today); }, 'home' + (sel === S.today ? ' here' : '')); home.disabled = sel === S.today; w.appendChild(home); w.appendChild(next);
+    var next = btn('›', function () { go2day(shift(sel, 7)); }, 'nav'); next.setAttribute('aria-label', 'שבוע הבא');
+    var home = btn(sel === S.today ? 'היום' : 'חזרה להיום', function () { go2day(S.today); }, 'home' + (sel === S.today ? ' here' : '')); home.disabled = sel === S.today; w.appendChild(home); w.appendChild(next);
   }
 
-  function go(d) {
-    if (dirty && !confirm('יש שינויים שלא נשמרו. לעבור בלי לשמור?')) return;
-    dirty = false; keepFocus(function () { sel = d; renderWeek(); loadDay(); });
+  function go2day(d) {
+    dirty = editing = false; keepFocus(function () { sel = d; renderLive(); renderWeek(); loadDay(); });
   }
 
   /** ציור מחדש של כפתורים לא מאבד את המקום של מי שעובד עם מקלדת. */
@@ -126,28 +183,50 @@
   function isLive() { return !!S.current && S.current.date === sel; }
   function saved() { return S.schedule[sel] || { events: [], question: '', extras: [], published: '', mailed: '' }; }
   function loadDay() {
-    var day = saved(), past = sel < S.today && !isLive(); dirty = false;
-    el('dayTitle').textContent = 'לו"ז ' + label(sel);
-    el('dayReport').hidden = !day.published || sel > S.today;
-    el('planEdit').hidden = past; el('planBar').hidden = past; el('planRead').hidden = !past;
+    var day = saved(), draft = DR['day:' + sel]; if (draft && sel < S.today && !isLive()) draft = null;
+    dirty = editing = !!draft; typed = false; resumed = draft ? draft.t : 0; dayBase = draft ? draft.base : daySign();
+    el('dayTitle').textContent = sel === S.today ? 'היום, ' + label(sel).slice(4) : label(sel);
+    el('dayReport').hidden = !day.published || sel >= S.today || isLive();
     el('events').textContent = '';
-    (day.events.length ? day.events : ['']).forEach(function (e) { addRow(e); });
-    el('question').value = day.question; el('noQuestion').checked = !!day.noQuestion; dayExtras = questions(el('dayExtras'), day.extras || [], { changed: touch });
-    var n = (day.extras || []).length;
+    var show = draft ? draft.v : day; (show.events.length ? show.events : ['']).forEach(function (e) { addRow(e); });
+    el('question').value = show.question; el('noQuestion').checked = !!show.noQuestion; dayExtras = questions(el('dayExtras'), show.extras || [], { changed: touch });
+    var n = (show.extras || []).length;
     el('dayQ').open = n > 0; el('dayQSum').textContent = 'שאלות נוספות ליום הזה ' + (n ? '(' + n + ')' : '(לא חובה)');
-    if (past) {
-      var box = el('planRead'); box.textContent = '';
-      if (day.events.length) { var ul = node('ul'); day.events.forEach(function (e) { ul.appendChild(node('li', e)); }); box.appendChild(ul); }
-      [day.question].concat((day.extras || []).map(function (x) { return x.q; })).filter(String).forEach(function (q) { box.appendChild(node('p', 'שאלה: ' + q)); });
-      box.appendChild(node('p', (day.events.length ? 'היום הזה כבר עבר, אי אפשר לשנות אותו.' : 'לא היה לו"ז ביום הזה.') + (day.mailed ? ' סיכום נשלח: ' + day.mailed + '.' : ''), 'hint'));
-    }
-    var mail = el('mailActs'); mail.textContent = '';
+    var mail = el('mailActs'), c = S.current; mail.textContent = '';
+    if (c && c.date !== S.today && c.open !== undefined) mail.appendChild(btn((c.open ? 'סגירת' : 'פתיחת') + ' הטופס של ' + label(c.date), function () { run(this, 'setFormOpen', !c.open); }));
+    else if (c && c.open) mail.appendChild(btn('סגירת הטופס', function () { run(this, 'setFormOpen', false); }));
+    if (c && (c.date !== S.today || c.complete || c.why === 'manual')) mail.appendChild(copyBtn());
     if (day.published && sel <= S.today) mail.appendChild(btn('שליחת הסיכום של היום הזה אליי במייל', function () { run(this, 'previewSummary', sel); }));
     if (sel <= S.today) mail.appendChild(btn('שליחת הסיכום השבועי אליי במייל', function () { run(this, 'previewWeekly', sel); }));
-    el('moreActs').hidden = !mail.children.length;
-    status();
+    mail.appendChild(btn('רענון', refresh));
+    showDay();
   }
-  function touch() { dirty = true; status(); }
+  /** לו"ז שנשמר מוצג כרשימה. שדות העריכה נפתחים רק בלחיצה, או ביום שעוד אין לו לו"ז. */
+  function showDay() {
+    var day = saved(), past = sel < S.today && !isLive(), form = !past && (editing || !day.events.length), box = el('planRead');
+    el('planEdit').hidden = el('planBar').hidden = !form; box.hidden = form; el('dayEdit').hidden = past || form;
+    if (form) { status(); return; }
+    box.textContent = '';
+    if (day.events.length) {
+      var ul = node('ul', null, 'plan'); day.events.forEach(function (e) { ul.appendChild(node('li', e)); });
+      [['שאלה יומית', day.question]].concat((day.extras || []).map(function (x) { return ['שאלה נוספת', x.q]; })).forEach(function (q) { if (!q[1]) return; var li = ul.appendChild(node('li')); li.appendChild(node('small', q[0])); li.appendChild(document.createTextNode(q[1])); });
+      box.appendChild(ul);
+    }
+    if (past) { box.appendChild(node('p', (day.events.length ? 'היום הזה כבר עבר, אי אפשר לשנות אותו.' : 'לא היה לו"ז ביום הזה.') + (day.mailed ? ' סיכום נשלח: ' + day.mailed + '.' : ''), 'hint')); return; }
+    if (lacks(day)) { el('planRead').appendChild(node('p', 'חסרה שאלה יומית.', 'need')).appendChild(btn('להוספה', function () { edit(true); }, 'link')); return; }
+    if (isLive()) return;
+    var today = sel === S.today, early = today && S.autoPublish && S.hour < S.publishHour;
+    if (today) { var acts = node('div', null, 'acts'); acts.appendChild(btn(early ? 'עדכון הטופס עכשיו' : 'עדכון הטופס', function () { save(this, true); }, early ? '' : 'main')); box.appendChild(acts); }
+    else box.appendChild(node('p', S.autoPublish ? 'הטופס יתעדכן לבד ב' + label(sel) + ' בסביבות ' + S.publishHour + ':00.' : 'נשמר. ביום עצמו צריך ללחוץ על עדכון הטופס.', 'hint'));
+  }
+  function edit(ask) {
+    editing = true; showDay(); Array.prototype.forEach.call(document.querySelectorAll('#dayExtras textarea:not(.opts)'), grow);
+    if (ask) { el('askBox').scrollIntoView({ block: 'center' }); el('question').focus({ preventScroll: true }); } else if (window.matchMedia('(pointer: fine)').matches) { var i = inputs()[0]; if (i) i.focus({ preventScroll: true }); }
+  }
+  function touch() {
+    var k = 'day:' + sel, fresh = !DR[k]; dirty = editing = typed = true;
+    note(k, dayBase, { events: values(), question: el('question').value, noQuestion: el('noQuestion').checked, extras: dayExtras() }); if (fresh) keepFocus(renderWeek); status();
+  }
 
   function save(button, publish) {
     var list = values(), problem = dayExtras.check();
@@ -162,13 +241,15 @@
     if (busy) return;
     var day = saved(), today = sel === S.today, auto = S.autoPublish, at = ' בסביבות ' + S.publishHour + ':00.', early = today && !isLive() && auto && S.hour < S.publishHour, acts = el('acts'), have = values();
     var miss = askMissing(); el('askBox').className = miss ? 'miss' : ''; el('askHint').hidden = !miss; el('question').disabled = el('noQuestion').checked;
-    var text = dirty ? 'יש שינויים שלא נשמרו' + (miss ? ', וחסרה שאלה יומית' : '') : miss ? (isLive() ? 'הטופס פתוח, אבל חסרה בו שאלה יומית.' : 'נשמר, אבל חסרה שאלה יומית.') : isLive() ? 'הטופס מעודכן. תשובות שכבר נשלחו נשמרות.' : !day.events.length ? 'עוד לא הוזן לו"ז ליום הזה.' :
+    draftNote('dayDraft', dirty, dayBase, daySign(), resumed, function () { discard('day:' + sel); loadDay(); renderWeek(); });
+    var text = dirty ? (kept ? 'טיוטה. נשמרת לבד, אבל עוד לא ' + (isLive() || today ? 'בטופס' : 'בלו"ז') : 'יש שינויים שלא נשמרו') + (miss ? ', וחסרה שאלה יומית' : '') : miss ? (isLive() ? 'הטופס פתוח, אבל חסרה בו שאלה יומית.' : 'נשמר, אבל חסרה שאלה יומית.') : isLive() ? 'הטופס מעודכן. תשובות שכבר נשלחו נשמרות.' : !day.events.length ? 'עוד לא הוזן לו"ז ליום הזה.' :
       today ? (early ? 'נשמר. הטופס יתעדכן לבד היום' + at : 'נשמר, אבל עוד לא בטופס.') : auto ? 'נשמר. הטופס יתעדכן לבד ב' + label(sel) + at : 'נשמר. ביום עצמו צריך ללחוץ על עדכון הטופס.';
     el('planStatus').textContent = text; el('planStatus').className = dirty || miss ? 'warn' : '';
     el('planBar').classList.toggle('idle', isLive() && !dirty && !miss);
     acts.textContent = '';
     if (isLive() || today) acts.appendChild(btn(early ? 'שמירה ועדכון הטופס עכשיו' : 'שמירה ועדכון הטופס', function () { save(this, true); }, 'main'));
     if (early || !(isLive() || today)) { var only = btn(early ? 'שמירה בלבד' : 'שמירה', function () { save(this, false); }, early ? '' : 'main'); only.disabled = !dirty; acts.appendChild(only); }
+    if (editing) acts.appendChild(btn('ביטול', function () { if (!dirty || confirm('לבטל את השינויים ולמחוק את הטיוטה?')) { discard('day:' + sel); loadDay(); renderWeek(); } }, 'link'));
 
     var last = lastDay(), chips = el('chips'), rest = S.recent.filter(function (e) { return have.indexOf(e) < 0; });
     el('copy').hidden = !last || have.length > 0; if (last) el('copy').textContent = 'העתקת הלו"ז מ' + label(last);
@@ -263,14 +344,17 @@
 
   // ---------- לשונית השאלות ----------
   var none = function () { return []; }, dayExtras = none, every = none, perEvent = none;
-  function touchForm() { formDirty = true; formStatus(); }
+  var formResumed = 0;
+  function touchForm() { formDirty = formTyped = true; note('form', formBase, readForm()); formStatus(); }
+  function readForm() { return { events: perEvent(), extras: every(), fixed: Array.prototype.map.call(el('fixedBox').children, function (w) { return w.read(); }) }; }
   function formStatus() {
-    el('formStatus').textContent = formDirty ? 'יש שינויים שלא נשמרו' : S.current ? 'אין שינויים. שינוי ייכנס מיד לטופס של ' + label(S.current.date) + ', ומי שכבר ענה לא יתבקש למלא שוב.' : 'אין שינויים. שינוי ייכנס בעדכון הבא של הטופס.';
+    draftNote('formDraft', formDirty, formBase, formSign(), formResumed, function () { discard('form'); loadForm(); });
+    el('formStatus').textContent = formDirty ? (kept ? 'טיוטה. נשמרת לבד, אבל עוד לא בטופס' : 'יש שינויים שלא נשמרו') : S.current ? 'אין שינויים. שינוי ייכנס מיד לטופס של ' + label(S.current.date) + ', ומי שכבר ענה לא יתבקש למלא שוב.' : 'אין שינויים. שינוי ייכנס בעדכון הבא של הטופס.';
     el('formStatus').className = formDirty ? 'warn' : ''; if (!busy) { el('doForm').disabled = !formDirty; el('undoForm').hidden = !formDirty; }
     el('formBar').classList.toggle('idle', !formDirty);
   }
   function loadForm() {
-    var F = S.form, box = el('fixedBox'); formDirty = false;
+    var draft = DR.form, F = draft ? draft.v : S.form, box = el('fixedBox'); formDirty = !!draft; formTyped = false; formResumed = draft ? draft.t : 0; formBase = draft ? draft.base : formSign();
     every = questions(el('everyBox'), F.extras, { changed: touchForm }); perEvent = questions(el('eventBox'), F.events, { changed: touchForm, perEvent: true }); box.textContent = '';
     F.fixed.forEach(function (f) {
       var w = node('div', null, 'fx'), t = node('textarea'), l = node('label', null, 'check'), on = node('input'); t.rows = 1; t.maxLength = 300; t.value = f.title; t.setAttribute('aria-label', 'ניסוח השאלה');
@@ -283,14 +367,14 @@
     if (!confirm('להחזיר את שלוש השאלות המקוריות? השאלות שהוספת על כל מופע יוסרו.')) return;
     perEvent = questions(el('eventBox'), S.form.original, { changed: touchForm, perEvent: true }); touchForm();
   };
-  el('undoForm').onclick = function () { if (confirm('לבטל את כל השינויים שלא נשמרו?')) loadForm(); };
+  el('undoForm').onclick = function () { if (confirm('לבטל את כל השינויים ולמחוק את הטיוטה?')) { discard('form'); loadForm(); } };
   el('doForm').onclick = function () {
     var problem = perEvent.check() || every.check(); if (problem) { say(problem, true); return; }
-    run(this, 'saveForm', { events: perEvent(), extras: every(), fixed: Array.prototype.map.call(el('fixedBox').children, function (w) { return w.read(); }) });
+    run(this, 'saveForm', readForm());
   };
 
   // ---------- מעבר בין לשוניות ----------
-  var VIEWS = ['Plan', 'Reports', 'Events', 'Trends', 'Form'];
+  var VIEWS = ['Plan', 'Reports', 'Trends', 'Form'], TABS = VIEWS.slice(0, 3); // השאלות הקבועות נפתחות מתוך עריכת הלו"ז
   // כפתור "חזרה" של הטלפון מחזיר למסך הקודם. שמות וסינונים נשמרים רק בזיכרון, ולא בהיסטוריה של הדפדפן
   var trail = [{ view: 'Plan', y: 0 }], at = 0; history.scrollRestoration = 'manual'; history.replaceState({ i: 0 }, '');
   function leave() { trail[at].y = window.scrollY; trail[at].snap = reports.snap(); }
@@ -305,31 +389,41 @@
     leave(); at = trail[i] ? i : 0; var t = trail[at]; if (t.snap) reports.restore(t.snap); view(t.view); window.scrollTo(0, t.y);
   });
   function view(name) {
-    VIEWS.forEach(function (v) { el('view' + v).hidden = v !== name; el('tab' + v).setAttribute('aria-selected', String(v === name)); el('tab' + v).tabIndex = v === name ? 0 : -1; });
+    var tab = name === 'Form' ? 'Plan' : name; VIEWS.forEach(function (v) { el('view' + v).hidden = v !== name; });
+    TABS.forEach(function (v) { el('tab' + v).setAttribute('aria-selected', String(v === tab)); el('tab' + v).tabIndex = v === tab ? 0 : -1; });
     el('msg').style.bottom = name === 'Plan' || name === 'Form' ? '' : '18px';
+    if (name === 'Plan') renderLive();
     if (name === 'Form') Array.prototype.forEach.call(document.querySelectorAll('#viewForm textarea:not(.opts)'), grow);
     reports.show();
   }
-  VIEWS.forEach(function (v, i) {
+  TABS.forEach(function (v, i) {
     el('tab' + v).onclick = function () { go2(v); };
-    el('tab' + v).onkeydown = function (e) { var d = e.key === 'ArrowLeft' ? 1 : e.key === 'ArrowRight' ? -1 : 0; if (!d) return; e.preventDefault(); var n = VIEWS[(i + d + 5) % 5]; go2(n); el('tab' + n).focus(); };
+    el('tab' + v).onkeydown = function (e) { var d = e.key === 'ArrowLeft' ? 1 : e.key === 'ArrowRight' ? -1 : 0; if (!d) return; e.preventDefault(); var n = TABS[(i + d + 3) % 3]; go2(n); el('tab' + n).focus(); };
   });
   function rate(value) {
     var n = Number(value);
     return node('span', value || '-', 'rate' + (n > 0 ? (n <= S.lowRating ? ' low' : n < S.maxRating - 1 ? ' mid' : '') : ' none'));
   }
-  var reports = Reports({ el: el, node: node, btn: btn, label: label, shift: shift, parse: parse, call: call, fail: fail, say: say, rate: rate, go: go2, keepFocus: keepFocus, refresh: function () { refresh(true); }, names: NAMES, state: function () { return S; } });
+  var reports = Reports({ el: el, node: node, btn: btn, label: label, shift: shift, parse: parse, call: call, quiet: auth.quiet, fail: fail, say: say, rate: rate, go: go2, keepFocus: keepFocus, refresh: function () { refresh(true); }, names: NAMES, state: function () { return S; } });
 
   el('question').oninput = touch; el('noQuestion').onchange = touch;
+  el('dayEdit').onclick = function () { edit(); }; el('toForm').onclick = function () { go2('Form'); }; el('fromForm').onclick = function () { go2('Plan'); };
   el('dayReport').onclick = function () { reports.open(sel, sel, []); };
   el('doInstall').onclick = function () { run(this, 'setup'); };
   el('doUpdate').onclick = function () { run(this, 'setup'); };
   el('addEvent').onclick = function () { addRow('', true); };
   el('copy').onclick = copyLast;
-  window.addEventListener('beforeunload', function (e) { if (dirty || formDirty) e.preventDefault(); });
-  document.addEventListener('visibilitychange', function () { // חזרה לדף אחרי זמן מה: המצב מתעדכן בשקט, בלי לגעת במה שלא נשמר
-    if (document.visibilityState === 'visible' && S && S.ready && auth.active() && !busy && !el('app').hidden && !el('viewPlan').hidden && Date.now() - loadedAt > 5 * 60000) refresh(true);
+  window.addEventListener('beforeunload', function (e) { if (busy || (!kept && (dirty || formDirty))) e.preventDefault(); }); // טיוטה שמורה לא צריכה אזהרה
+  window.addEventListener('pagehide', push);
+  document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'hidden') push(); });
+  auth.watch(function () { // השתנה משהו? רק אז טוענים, ומה שנכתב בדף נשאר
+    if (!S || !S.ready || busy || el('app').hidden) return;
+    auth.quiet('pulse', [], function (x) {
+      var other = x.draft !== seenDraft && !Object.keys(DR).some(function (k) { return DR[k].t === x.draft; }); seenDraft = x.draft;
+      if (x.rev !== S.rev || other) refresh(true);
+      reports.check(x.rev);
+    });
   });
-  function start() { el('loading').hidden = false; call('getState', [], apply); }
+  function start() { el('loading').hidden = false; var from = Date.now(); call('getState', [], function (s) { apply(s, from); }); }
   start();
 })();

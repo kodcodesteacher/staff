@@ -3,35 +3,65 @@ function Reports(H) {
   'use strict';
   var el = H.el, node = H.node, btn = H.btn, label = H.label, shift = H.shift, parse = H.parse;
   var D = null, loadedAt = 0, loading = false, PAGE = 30, SLOTS = ['#257de0', '#f47230', '#00b894'], GROUP = '#56675d';
-  var R = { preset: 'last', from: '', to: '', names: [], shown: PAGE, by: 'topic', below: 0 }, T = { preset: 'all', from: '', to: '', picks: {} }, failed = false;
+  var R = { preset: 'last', from: '', to: '', names: [], ev: '', shown: PAGE, by: 'topic', below: 0 }, T = { preset: 'all', from: '', to: '', picks: {} }, failed = false;
 
   // ---------- נתונים ----------
   // הנתונים נטענים פעם אחת ונשארים בזיכרון של הדף בלבד, עד לחיצה על רענון או עד 9:00 בבוקר
-  function current() { return ['Reports', 'Events', 'Trends'].filter(function (v) { return !el('view' + v).hidden; })[0]; }
+  function current() { return ['Reports', 'Trends'].filter(function (v) { return !el('view' + v).hidden; })[0]; }
   function stale() {
     var hour = H.state().morningHour, nine = new Date(); nine.setHours(hour == null ? 9 : hour, 0, 0, 0);
     return !D || (loadedAt < nine.getTime() && Date.now() >= nine.getTime());
   }
   function load(force) {
-    if (!force && !stale()) { draw(); return; }
+    if (!force && !stale()) { draw(); if (old) update(); return; }
     if (loading) return;
-    loading = true; failed = false; bar();
+    var rev = H.state().rev; loading = true; failed = false; bar();
     H.call('getData', [], function (x) {
-      loading = false; D = index(x); fit(R); fit(T); loadedAt = Date.now(); bar(); draw();
+      loading = false; old = false; raw = JSON.stringify(x); D = index(x); D.rev = rev; fit(R); fit(T); loadedAt = Date.now(); bar(); draw();
       if (force) H.refresh(); // גם שורת "ענו X מתוך Y"
     }, function (e) { loading = false; failed = true; bar(); if (D) draw(); H.fail(e); });
   }
+  // ---------- עדכון ברקע ----------
+  var raw = '', old = false, updating = false;
+  /** הדף בדק מול השרת. rev = הסימון הנוכחי של הנתונים. */
+  function check(rev) {
+    if (!D) return;
+    if (D.rev === rev && !old) { loadedAt = Date.now(); bar(); return; }
+    old = rev; if (current()) update();
+  }
+  function update() {
+    if (updating || loading) return; updating = true; var rev = old;
+    H.quiet('getData', [], function (x) {
+      updating = false; var now = JSON.stringify(x), a = document.activeElement;
+      if (now !== raw) {
+        if (a && a.tagName === 'INPUT' && a.closest('.pan') && a.id !== 'rFind') return; // באמצע הקלדה בסינון. ננסה בבדיקה הבאה
+        raw = now; D = index(x); fit(R); fit(T); if (current()) steady(draw);
+      }
+      D.rev = rev; old = false; loadedAt = Date.now(); bar();
+    }, function () { updating = false; });
+  }
+  /** ציור מחדש בלי שמה שקוראים עכשיו יזוז, ובלי לסגור מה שפתוח. */
+  function steady(fn) {
+    var box = el('view' + current()), all = function () { return Array.prototype.slice.call(box.querySelectorAll('.ans, h3, h4, .tile, tr')); }, key = function (n) { return n.className + n.textContent; };
+    var seen = all().filter(function (n) { return n.getBoundingClientRect().bottom > 60; }).slice(0, 12).map(function (n) { return [key(n), n.getBoundingClientRect().top]; }), y = window.scrollY;
+    var opens = {}; Array.prototype.forEach.call(box.querySelectorAll('details'), function (d) { opens[d.firstChild.textContent] = d.open; });
+    H.keepFocus(fn);
+    Array.prototype.forEach.call(box.querySelectorAll('details'), function (d) { var t = d.firstChild.textContent; if (t in opens) d.open = opens[t]; });
+    window.scrollTo(0, y); if (y < 80) return;
+    var after = all(); seen.some(function (s) { var n = after.filter(function (x) { return key(x) === s[0]; })[0]; if (!n) return false; window.scrollBy(0, n.getBoundingClientRect().top - s[1]); return true; });
+  }
+
   function bar() {
     var t = new Date(loadedAt), two = function (n) { return (n < 10 ? '0' : '') + n; }, b = el('dataRefresh');
-    el('dataBar').hidden = !current();
+    el('dataBar').hidden = !current() || !!D; b.hidden = !failed;
     document.body.classList.toggle('nodata', !D);
-    el('dataTime').textContent = !D ? (failed ? 'לא הצלחנו לטעון את התשובות.' : 'טוען את התשובות...') : 'התשובות נכונות ל-' + two(t.getHours()) + ':' + two(t.getMinutes()) + (t.toDateString() === new Date().toDateString() ? '' : ', ' + t.getDate() + '/' + (t.getMonth() + 1));
-    b.disabled = loading; b.textContent = loading ? 'רגע...' : failed ? 'ניסיון נוסף' : 'רענון';
+    el('dataTime').textContent = failed ? 'לא הצלחנו לטעון את התשובות.' : 'טוען את התשובות...';
+    var fresh = !D ? '' : 'רענון. התשובות נכונות ל-' + two(t.getHours()) + ':' + two(t.getMinutes()) + (t.toDateString() === new Date().toDateString() ? '' : ', ' + t.getDate() + '/' + (t.getMonth() + 1));
+    Array.prototype.forEach.call(document.querySelectorAll('.fresh'), function (f) { f.disabled = loading; f.title = fresh; f.setAttribute('aria-label', fresh || 'רענון'); });
   }
   function draw() {
     var name = current(); if (!name) return;
     if (name === 'Reports') { drawReportFilters(); drawReport(); }
-    if (name === 'Events') drawEventNames();
     if (name === 'Trends') { drawTrendFilters(); drawTrends(); }
   }
 
@@ -110,7 +140,7 @@ function Reports(H) {
   }
   function tiles(box, list) {
     var w = node('div', null, 'tiles');
-    list.forEach(function (x) { var t = node('div', null, 'tile'); t.appendChild(node('span', x[0])); t.appendChild(node('b', x[1])); if (x[2]) t.appendChild(node('small', x[2])); w.appendChild(t); });
+    list.forEach(function (x) { var t = x[3] ? btn(null, x[3], 'tile') : node('div', null, 'tile'); t.appendChild(node('span', x[0])); t.appendChild(node('b', x[1])); if (x[2]) t.appendChild(node('small', x[2])); w.appendChild(t); });
     box.appendChild(w);
   }
 
@@ -122,11 +152,22 @@ function Reports(H) {
   /** טווח מהיר זז קדימה כשמגיעות תשובות של יום חדש. תאריכים שנבחרו ביד נשארים. */
   function fit(S) { var p = presets()[S.preset]; if (p) { S.from = p[1]; S.to = p[2]; } }
 
+  /** הכיתוב על כפתור התאריך. */
+  function dateText(S) { var P = presets()[S.preset]; return S.from === S.to ? label(S.from) : S.preset === 'all' ? 'כל התאריכים' : (P ? P[0] + ': ' : '') + short(S.from) + ' עד ' + short(S.to); }
+
+  // כפתורי הסינון פותחים חלונית אחת בכל פעם, כדי שהתשובות יישארו קרובות לראש העמוד
+  var PANS = [['rDate', 'panDate'], ['rWho', 'panWho'], ['rEv', 'panEv'], ['rSearch', 'panFind'], ['tDate', 'panTrend']];
+  function pan(id, focus) {
+    PANS.forEach(function (p) { var on = p[0] === id && el(p[1]).hidden; if (p[0] === 'rSearch' && id !== p[0] && el('rFind').value.trim()) on = true; el(p[1]).hidden = !on; el(p[0]).setAttribute('aria-expanded', String(on)); });
+    if (focus) el(focus).focus({ preventScroll: true });
+  }
+  PANS.forEach(function (p) { el(p[0]).onclick = function () { pan(p[0]); if (p[0] === 'rSearch' && !el('panFind').hidden) el('rFind').focus(); }; });
+
   function rangePicker(box, S, change) {
     box.textContent = '';
     var P = presets(), row = node('div', null, 'chips tight'), redo = function () { H.keepFocus(function () { rangePicker(box, S, change); }); };
     var chip = function (key, text, fn) { var x = btn(text, fn); x.dataset.k = box.id + key; x.setAttribute('aria-pressed', String(S.preset === key)); row.appendChild(x); };
-    Object.keys(P).forEach(function (k) { chip(k, P[k][0], function () { S.preset = k; fit(S); redo(); change(); }); });
+    Object.keys(P).forEach(function (k) { chip(k, P[k][0], function () { S.preset = k; fit(S); redo(); change(); pan('', S === R ? 'rDate' : 'tDate'); }); });
     chip('custom', 'תאריכים אחרים', function () { S.preset = 'custom'; redo(); });
     box.appendChild(row);
     if (S.preset !== 'custom') return;
@@ -208,38 +249,37 @@ function Reports(H) {
   // ---------- דוחות ----------
   function drawReportFilters() {
     fit(R);
-    rangePicker(el('rRange'), R, function () { R.shown = PAGE; drawReport(); });
+    rangePicker(el('panDate'), R, function () { R.shown = PAGE; drawReportFilters(); drawReport(); });
+    el('rDate').textContent = dateText(R);
     var box = el('rNames'); box.textContent = '';
     var pick = function (names) { R.names = names; R.shown = PAGE; H.keepFocus(drawReportFilters); drawReport(); };
     var chip = function (text, on, fn) { var b = btn(text, fn); b.dataset.k = 'who' + text; b.setAttribute('aria-pressed', String(on)); box.appendChild(b); return b; };
-    chip('כולם', !R.names.length, function () { pick([]); });
+    chip('כולם', !R.names.length, function () { pick([]); pan('', 'rWho'); });
     everyone().forEach(function (n) {
       var on = R.names.indexOf(n) >= 0, b = chip(n, on, function () { pick(on ? R.names.filter(function (x) { return x !== n; }) : R.names.concat(n)); });
       if (H.state().roster.indexOf(n) < 0) b.title = 'חניך קודם';
     });
-    el('rWhoSum').textContent = 'חניכים: ' + (!R.names.length ? 'כולם' : R.names.length === 1 ? R.names[0] : R.names.length + ' נבחרו');
-    drawView();
+    el('rWho').textContent = !R.names.length ? 'כל החניכים' : R.names.length === 1 ? R.names[0] : R.names.length + ' חניכים'; el('rWho').classList.toggle('set', R.names.length > 0);
+    el('rEv').textContent = R.ev || 'כל המופעים'; el('rEv').classList.toggle('set', !!R.ev);
+    drawEventNames(); drawView();
   }
   /** איך מסדרים את התשובות, ואילו דירוגים מציגים. */
   function drawView() {
-    var box = el('rView'), again = function () { R.shown = PAGE; H.keepFocus(drawView); drawReport(); }; box.textContent = '';
-    var row = function (title, key, list) {
-      var w = box.appendChild(node('div')), c = node('div', null, 'chips'), t = w.appendChild(node('span', title)); t.id = 'rv' + key; c.setAttribute('role', 'group'); c.setAttribute('aria-labelledby', t.id); w.appendChild(c);
-      list.forEach(function (x) { var b = c.appendChild(btn(x[1], function () { R[key] = x[0]; again(); })); b.dataset.k = key + x[0]; b.setAttribute('aria-pressed', String(R[key] === x[0])); });
-    };
-    if (R.names.length !== 1) row('סידור', 'by', [['topic', 'לפי נושא'], ['name', 'לפי חניך']]);
-    var marks = []; for (var n = 2; n < H.state().maxRating; n++) marks.push([n, String(n)]);
-    row('רק דירוג מתחת ל-', 'below', marks.concat([[0, 'הכול']]));
+    var box = el('rBy'), sel = el('rLow'), again = function () { R.shown = PAGE; H.keepFocus(drawView); drawReport(); }; box.textContent = ''; sel.textContent = '';
+    [['topic', 'לפי נושא'], ['name', 'לפי חניך']].forEach(function (x) { var b = box.appendChild(btn(x[1], function () { R.by = x[0]; again(); })); b.dataset.k = 'by' + x[0]; b.setAttribute('aria-pressed', String(R.by === x[0])); });
+    box.hidden = R.names.length === 1; // חניך אחד תמיד מוצג לפי ימים
+    sel.appendChild(new Option('כל הדירוגים', 0)); for (var n = H.state().maxRating - 1; n > 1; n--) sel.appendChild(new Option('רק מתחת ל-' + n, n));
+    sel.value = R.below; sel.onchange = function () { R.below = Number(sel.value); again(); };
   }
-  function reset() { el('rFind').value = ''; R.below = 0; R.shown = PAGE; drawView(); drawReport(); }
+  function reset() { el('rFind').value = ''; pan(''); R.below = 0; R.shown = PAGE; drawView(); drawReport(); }
 
   function drawReport(full) {
     var q = el('rFind').value.trim(), low = R.below, one = R.names.length === 1, some = R.names.length > 1, day = R.from === R.to;
     var mode = one ? 'name' : R.by, sum = el('rSum'), body = el('rBody'); sum.textContent = ''; body.textContent = '';
-    var base = within(R.from, R.to).filter(function (i) { return !R.names.length || R.names.indexOf(i.n) >= 0; });
+    var base = onlyEvent(within(R.from, R.to)).filter(function (i) { return !R.names.length || R.names.indexOf(i.n) >= 0; });
     var items = base.filter(function (i) { return (!low || (i.r > 0 && i.r < low)) && (!q || i.x.toLowerCase().indexOf(q.toLowerCase()) >= 0); });
     var days = daysIn(R.from, R.to), who = !R.names.length ? '' : R.names.length <= 3 ? R.names.join(', ') : R.names.length + ' חניכים';
-    el('rTitle').textContent = (who ? who + ', ' : day ? '' : 'כל החניכים, ') + range(R.from, R.to);
+    el('rTitle').textContent = (R.ev ? R.ev + ', ' : '') + (who ? who + ', ' : day ? '' : 'כל החניכים, ') + range(R.from, R.to); el('rSearch').classList.toggle('set', !!q);
     var latest = lastDay(); el('rNow').hidden = !day || R.from === latest; el('rNow').textContent = latest === H.state().today ? 'חזרה להיום' : 'חזרה ליום האחרון';
     el('rNow').onclick = function () { R.preset = 'last'; fit(R); R.shown = PAGE; drawReportFilters(); drawReport(); };
     var all = answered(); [['rPrev', all.filter(function (d) { return d < R.from; }).pop()], ['rNext', all.filter(function (d) { return d > R.to; })[0]]].forEach(function (p) {
@@ -249,14 +289,16 @@ function Reports(H) {
 
     if (q || low) { // בזמן חיפוש מוצגות רק התוצאות, בלי סיכומים שמתייחסים להכול
       var n = items.length, what = low ? (n === 1 ? 'דירוג אחד' : n + ' דירוגים') + ' מתחת ל-' + low : n === 1 ? 'תשובה אחת' : n + ' תשובות';
-      sum.appendChild(node('p', (n ? what : low ? 'אין דירוגים מתחת ל-' + low : 'לא נמצאו תשובות') + (q ? ' עם "' + q + '"' : '') + ', ' + range(R.from, R.to) + '.'));
+      sum.appendChild(node('p', (n ? what : low ? 'אין דירוגים מתחת ל-' + low : 'לא נמצאו תשובות') + (q ? ' עם "' + q + '"' : '') + (R.ev ? ', ' + R.ev : '') + ', ' + range(R.from, R.to) + '.'));
       var acts = node('div', null, 'acts noprint'); acts.style.marginTop = '0';
       if (R.preset !== 'all') acts.appendChild(link(low ? 'הצגה מכל התאריכים' : 'חיפוש בכל התאריכים', function () { R.preset = 'all'; drawReportFilters(); drawReport(); }));
       acts.appendChild(link(low ? 'חזרה לכל התשובות' : 'ניקוי החיפוש', reset)); sum.appendChild(acts);
     } else {
       var people = everyone().filter(function (n) { return base.some(function (i) { return i.n === n; }) || (R.names.length ? R.names.indexOf(n) >= 0 : missedDays(n, R.from, R.to).length); });
-      var max = 'מתוך ' + H.state().maxRating, done = uniq(base.map(function (i) { return i.n; })).length, lows = ['נמוכים', String(base.filter(isLow).length), 'דירוג עד ' + H.state().lowRating];
-      if (one) {
+      var max = 'מתוך ' + H.state().maxRating, done = uniq(base.map(function (i) { return i.n; })).length, lows = ['נמוכים', String(base.filter(isLow).length), 'דירוג עד ' + H.state().lowRating, base.some(isLow) ? function () { R.below = H.state().lowRating + 1; R.shown = PAGE; drawView(); drawReport(); } : null];
+      if (R.ev && !one) {
+        tiles(sum, [['ממוצע', f1(mean(base)), max], ['פעמים', String(uniq(base.map(function (i) { return i.d + i.t; })).length), 'עם משוב'], lows]);
+      } else if (one) {
         var mine = days.filter(function (d) { return has(d, R.names[0]); }).length, miss = missedDays(R.names[0], R.from, R.to);
         tiles(sum, [['ממוצע', f1(mean(base)), max], ['לעומת הקבוצה', signed(gap(base)), 'באותם מופעים'], lows]);
         if (!day) sum.appendChild(node('p', 'מילא ' + (mine === 1 ? 'יום אחד' : mine + ' ימים') + '.' + (miss.length ? ' לא מילא: ' + miss.map(label).join(', ') + '.' : '')));
@@ -265,13 +307,17 @@ function Reports(H) {
         var d = node('details'); d.open = some || !day; d.className = 'data'; d.appendChild(node('summary', some ? 'השוואה' : 'סיכום לפי חניך'));
         d.appendChild(table(['חניך', 'ממוצע', 'לעומת הקבוצה', 'ימים שמילא', 'דירוגים נמוכים'], people.map(function (n) {
           var mine = base.filter(function (i) { return i.n === n; }), did = days.filter(function (x) { return has(x, n); }).length, miss = missedDays(n, R.from, R.to).length;
-          return [link(n, function () { H.go('Reports', function () { R.names = [n]; R.shown = PAGE; el('rWho').open = roomy(); }); }), score(mean(mine)), signed(gap(mine)), did + '/' + (did + miss), mine.filter(isLow).length];
+          return [link(n, function () { H.go('Reports', function () { R.names = [n]; R.shown = PAGE; }); }), score(mean(mine)), signed(gap(mine)), did + '/' + (did + miss), mine.filter(isLow).length];
         }), 3));
         sum.appendChild(d);
       }
       var ex = extraRows(base); if (ex.length) sum.appendChild(table(['שאלה נוספת', 'תוצאה', 'ענו'], ex));
     }
 
+    if (R.ev && !q && !low) {
+      var ed = uniq(rated(base).map(function (i) { return i.d; })).sort(), em = by(base, 'd');
+      if (ed.length > 2) lineChart(section(body, 'הממוצע לאורך זמן'), ed, [{ name: R.ev, color: SLOTS[0], values: ed.map(function (d) { return mean(em[d]); }) }]);
+    }
     var cards = mode === 'name' ? byPerson(items, q) : byDay(items, q, low);
     cards.slice(0, full ? cards.length : R.shown).forEach(function (make) { body.appendChild(make()); });
     if (!full && cards.length > R.shown) body.appendChild(btn('עוד ' + Math.min(PAGE, cards.length - R.shown) + ' מתוך ' + (cards.length - R.shown), function () { R.shown += PAGE; drawReport(); }));
@@ -307,7 +353,7 @@ function Reports(H) {
       return function () {
         var c = node('div', null, 'dcard'), h = node('h3', label(d) + '/' + d.slice(0, 4) + ' '), all = m[d], t = by(all, 't');
         if (!filtered) h.appendChild(node('span', 'ממוצע ' + f1(mean(all)) + ', ענו ' + uniq(all.map(function (i) { return i.n; })).length)); c.appendChild(h);
-        if (!filtered && !R.names.length) { var miss = H.state().roster.filter(function (n) { return D.first[n] && D.first[n] <= d && !has(d, n); }); if (miss.length) c.appendChild(node('p', (d === H.state().today ? 'עוד לא ענו: ' : 'לא ענו: ') + miss.join(', '), 'hint first')); }
+        if (!filtered && !R.names.length && !R.ev) { var miss = H.state().roster.filter(function (n) { return D.first[n] && D.first[n] <= d && !has(d, n); }); if (miss.length) c.appendChild(node('p', (d === H.state().today ? 'עוד לא ענו: ' : 'לא ענו: ') + miss.join(', '), 'hint first')); }
         uniq(all.map(function (i) { return i.t; })).forEach(function (title) {
           var g = t[title].slice().sort(function (x, y) { return (x.r || 99) - (y.r || 99); }), a = mean(g), s = c.appendChild(node('section', null, 'group'));
           // שאלה ארוכה לא נכנסת לפס שנשאר למעלה, אלא מופיעה במלואה מתחתיו
@@ -346,7 +392,7 @@ function Reports(H) {
   }
   function open(from, to, names, preset) {
     H.go('Reports', function () {
-      R.from = from; R.to = to; R.names = names || []; R.shown = PAGE; R.preset = preset || (from === to ? '' : 'custom'); el('rFind').value = ''; R.below = 0; el('rWho').open = roomy();
+      R.from = from; R.to = to; R.names = names || []; R.ev = ''; R.shown = PAGE; R.preset = preset || (from === to ? '' : 'custom'); el('rFind').value = ''; R.below = 0;
       if (D && from === to && from === lastDay()) R.preset = 'last';
     });
   }
@@ -358,27 +404,27 @@ function Reports(H) {
   }
   function drawEventNames() {
     var g = eventGroups(D.items).sort(function (a, b) { return b.days.length - a.days.length || (a.name < b.name ? -1 : 1); }), dl = el('evNames'), chips = el('evChips'); dl.textContent = ''; chips.textContent = '';
-    g.forEach(function (e, i) { dl.appendChild(new Option(e.name)); if (i < 8) chips.appendChild(btn(e.name, function () { el('evq').value = e.name; drawEvent(); })); });
-    if (!g.length) el('eventSum').textContent = 'עוד אין משובים.'; else drawEvent();
+    var chip = function (text, name) { var b = chips.appendChild(btn(text, function () { setEvent(name); })); b.setAttribute('aria-pressed', String(R.ev === name)); };
+    chip('כל המופעים', ''); g.forEach(function (e, i) { dl.appendChild(new Option(e.name)); if (i < 8) chip(e.name, e.name); });
+    el('evq').value = R.ev;
   }
-  function drawEvent() {
-    var q = plain(el('evq').value), box = el('times'), sum = el('eventSum'); box.textContent = ''; sum.textContent = ''; if (!q) return;
-    var all = D.items.filter(function (i) { return i.ev; }), exact = all.filter(function (i) { return plain(i.t) === q; }), rows = exact.length ? exact : all.filter(function (i) { return plain(i.t).indexOf(q) >= 0; });
-    if (!rows.length) { sum.textContent = 'לא נמצא מופע כזה.'; return; }
-    var g = {}; rows.forEach(function (i) { var k = i.d + '|' + i.t; (g[k] = g[k] || []).push(i); });
-    var keys = Object.keys(g).sort().reverse(), days = uniq(rows.map(function (i) { return i.d; })).sort(), m = by(rows, 'd');
-    sum.textContent = (keys.length === 1 ? 'פעם אחת' : keys.length + ' פעמים') + ', ממוצע ' + f1(mean(rows)) + '.';
-    if (days.length > 2) lineChart(section(box, 'הממוצע לאורך זמן'), days, [{ name: el('evq').value.trim(), color: SLOTS[0], values: days.map(function (d) { return mean(m[d]); }) }]);
-    var many = uniq(rows.map(function (i) { return i.t; })).length > 1;
-    keys.forEach(function (k) {
-      var x = g[k], n = rated(x).length, c = node('div', null, 'dcard'), h = band('h3', label(x[0].d) + (many ? ', ' + x[0].t : ''), n ? 'ממוצע ' + f1(mean(x)) + ', דירגו ' + n : 'בלי דירוג'); c.appendChild(h);
-      x.sort(function (a, b) { return (a.r || 99) - (b.r || 99); }).forEach(function (i) { c.appendChild(line(i.n, i)); }); box.appendChild(c);
-    });
+  /** שם מלא של מופע, או כל המופעים שהשם שלהם מכיל את מה שנכתב. */
+  function onlyEvent(items) {
+    var q = plain(R.ev); if (!q) return items;
+    var all = D.items.filter(function (i) { return i.ev; }), exact = all.some(function (i) { return plain(i.t) === q; });
+    return items.filter(function (i) { return i.ev && (exact ? plain(i.t) === q : plain(i.t).indexOf(q) >= 0); });
   }
-  function openEvent(name) { H.go('Events', function () { el('evq').value = name; }); }
+  /** מופע נבחר כדי לראות את כל הפעמים שהיה, ולכן יום אחד מתרחב לכל התאריכים. בניקוי חוזרים לטווח שהיה. */
+  function setEvent(name) {
+    name = name.trim(); if (name === R.ev) { pan('', 'rEv'); return; }
+    if (name && !R.ev) { R.was = [R.preset, R.from, R.to]; if (R.from === R.to) R.preset = 'all'; }
+    if (!name && R.was) { R.preset = R.was[0]; R.from = R.was[1]; R.to = R.was[2]; R.was = null; }
+    R.ev = name; R.shown = PAGE; pan('', 'rEv'); drawReportFilters(); drawReport();
+  }
+  function openEvent(name) { H.go('Reports', function () { R.was = ['last']; R.preset = 'all'; R.names = []; R.below = 0; R.ev = name; R.shown = PAGE; el('rFind').value = ''; }); }
 
   // ---------- מגמות ----------
-  function drawTrendFilters() { fit(T); el('tMax').textContent = H.state().maxRating; rangePicker(el('tRange'), T, drawTrends); }
+  function drawTrendFilters() { fit(T); el('tMax').textContent = H.state().maxRating; rangePicker(el('panTrend'), T, function () { el('tDate').textContent = dateText(T); drawTrends(); }); el('tDate').textContent = dateText(T); }
   function compareChips(box) {
     box.appendChild(node('p', 'השוואה לחניכים (עד שלושה)', 'lab')); var w = box.appendChild(node('div', null, 'chips tight'));
     everyone().forEach(function (n) {
@@ -471,21 +517,19 @@ function Reports(H) {
     var ex = extraRows(items); if (ex.length) section(box, 'שאלות נוספות').appendChild(table(['שאלה', 'תוצאה', 'תשובות'], ex));
   }
 
-  el('dataRefresh').onclick = function () { load(true); };
+  el('dataRefresh').onclick = function () { load(true); }; Array.prototype.forEach.call(document.querySelectorAll('.fresh'), function (f) { f.onclick = function () { load(true); }; });
   var tick = function () { if (D && document.visibilityState === 'visible' && !el('app').hidden && current() && stale()) load(false); };
   setInterval(tick, 60000); document.addEventListener('visibilitychange', tick);
   el('rFind').oninput = function () { R.shown = PAGE; drawReport(); };
-  el('rPrint').onclick = print;
-  function roomy() { return window.innerWidth > 700; }
-  el('rWho').open = roomy();
-  el('evq').onchange = function () { if (D) drawEvent(); };
+  el('rPrint').onclick = el('rPrint2').onclick = print;
+  el('evq').onchange = function () { if (D) setEvent(el('evq').value); };
   var wide = window.innerWidth;
-  window.addEventListener('resize', function () { if (window.innerWidth === wide || !D) return; wide = window.innerWidth; if (!el('viewTrends').hidden) drawTrends(); if (!el('viewEvents').hidden) drawEvent(); });
+  window.addEventListener('resize', function () { if (window.innerWidth === wide || !D) return; wide = window.innerWidth; if (!el('viewTrends').hidden) drawTrends(); else if (!el('viewReports').hidden && R.ev) drawReport(); });
 
   return {
-    open: open,
-    snap: function () { return { R: JSON.parse(JSON.stringify(R)), T: JSON.parse(JSON.stringify(T)), find: el('rFind').value, ev: el('evq').value }; },
-    restore: function (s) { R = s.R; T = s.T; el('rFind').value = s.find; el('evq').value = s.ev; },
-    show: function () { bar(); if (current()) load(false); },
+    open: open, check: check,
+    snap: function () { return { R: JSON.parse(JSON.stringify(R)), T: JSON.parse(JSON.stringify(T)), find: el('rFind').value }; },
+    restore: function (s) { R = s.R; T = s.T; el('rFind').value = s.find; },
+    show: function () { pan(''); bar(); if (current()) load(false); },
   };
 }
